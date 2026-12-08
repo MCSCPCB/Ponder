@@ -1,0 +1,23 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Vanilla Ponder 资源包",
+    "description": "原版 Java Ponder 默认思索案例（望远镜 8 个示例场景）。",
+    "min_engine_version": [1, 21, 0],
+    "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501103",
+    "version": [1, 0, 0]
+  },
+  "modules": [
+    {
+      "type": "resources",
+      "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501104",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501101",
+      "version": [1, 0, 0]
+    }
+  ]
+}

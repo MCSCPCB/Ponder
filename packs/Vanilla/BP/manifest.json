@@ -1,0 +1,29 @@
+{
+  "format_version": 2,
+  "header": {
+    "name": "Vanilla Ponder 行为包",
+    "description": "原版 Java Ponder 默认思索案例（望远镜 8 个示例场景）。",
+    "min_engine_version": [1, 21, 0],
+    "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501101",
+    "version": [1, 0, 0]
+  },
+  "modules": [
+    {
+      "type": "script",
+      "language": "javascript",
+      "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501102",
+      "entry": "scripts/index.js",
+      "version": [1, 0, 0]
+    }
+  ],
+  "dependencies": [
+    {
+      "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501103",
+      "version": [1, 0, 0]
+    },
+    {
+      "module_name": "@minecraft/server",
+      "version": "alpha"
+    }
+  ]
+}

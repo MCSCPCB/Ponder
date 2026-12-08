@@ -23,8 +23,21 @@
 
   // The adapter resolves the game's material inheritance and skinning variants. Alpha masks
   // remain separate images so the UI never tries to recover RGB from premultiplied alpha.
+  // Fallback material policies when .material files were not bundled into vanilla_entities.json.
+  const FALLBACK_MATERIALS = {};
+  const setMat = (names, value) => names.split(" ").forEach(n => { FALLBACK_MATERIALS[n] = value; });
+  setMat("entity entity_static entity_emissive agent blaze_body camera chicken chicken_cold cow cow_cold creeper dolphin fox leash_knot llama "
+    + "llama_spit mooshroom panda pig pig_v3 polar_bear rabbit silverfish snow_golem snow_golem_pumpkin squid glow_squid turtle bell chest "
+    + "piston_arm player shield trident enchanting_table_book boat", { defines: [], states: [] });
+  setMat("sheep wolf entity_change_color entity_nocull", { defines: ["USE_COLOR_MASK"], states: ["DisableCulling"] });
+  setMat("ender_dragon entity_emissive_alpha_one_sided", { defines: ["ALPHA_TEST"], states: [] });
+  setMat("slime_outer guardian_ghost entity_alphablend entity_alphablend_nocolor", { defines: [], states: ["Blending"] });
+  setMat("charged_creeper wither_boss_armor experience_orb entity_beam_additive player_spectator breeze_wind sulfur_cube_outer "
+    + "warden_bioluminescent_layer", { defines: [], states: ["Blending", "DisableCulling"] });
+  setMat("entity_dissolve_layer0", { defines: [], states: ["DisableColorWrite"] });
   const materialOf = name => {
-    const material = P.entityData.materials[name] || P.entityData.materials[String(name).split(".")[0]];
+    const baseKey = String(name || "").split(".")[0];
+    const material = P.entityData.materials[name] || P.entityData.materials[baseKey] || FALLBACK_MATERIALS[baseKey];
     const flags = material ? material.defines || [] : ["ALPHA_TEST"], states = material ? material.states || [] : ["DisableCulling"];
     const mask = flags.includes("USE_COLOR_MASK"), emissive = flags.includes("USE_EMISSIVE"), only = flags.includes("USE_ONLY_EMISSIVE");
     const sourceOne = material && material.blendSrc === "One", additive = material && material.blendDst === "One";
@@ -284,8 +297,9 @@
         const textures = layers.filter(entry => !/enchanted_.*glint/.test(entry.file || "")).map((entry, li) => {
           const mode = li ? "blend" : look.mode, tint = look.mask && color.slice(0, 3).some(v => Math.abs(v - 1) > 1e-6);
           const imageMode = li ? mode : look.mask && !tint ? look.alpha : look.image;
+          const layerKey = look.image + "Layer";
           return { entry, imageMode, tex: P.textureOf(entry, imageMode), mode,
-            mask: !li && (tint || look.emissive) ? P.textureOf(entry, look.image + "Layer") : null };
+            mask: !li && (tint || look.emissive) && entry[layerKey] ? P.textureOf(entry, layerKey) : null };
         });
         if (entity.owner) equipmentLayers(entity).forEach(layer => textures.push({ entry: layer.entry, imageMode: "blend",
           tex: P.textureOf(layer.entry), mode: "blend", color: layer.color || [1, 1, 1] }));
@@ -396,13 +410,14 @@
       this.xRot = this.xRotO = 0;
       this.yHeadRot = this.yHeadRotO = 0;
       this.baby = false;
-      this.variant = /:(slime|magma_cube)$/.test(type) ? 1 : 0;
+      this.cubeMob = /:(slime|magma_cube)$/.test(type);
+      this._variant = this.cubeMob ? 1 : 0;
       this.markVariant = this.skinId = 0;
       this.color = [1, 1, 1, 1];
       this.paddles = [false, false]; this.rowingTime = [0, 0]; this.rowingTimeO = [0, 0];
       this.lifeSpan = type === "minecraft:evocation_fang" ? 22 : 0;
       this.onGround = true;
-      this.noGravity = false;
+      this.noGravity = type === "minecraft:evocation_fang";
       this.halfWidth = 0.3; this.height = 1.8;
       this.walkSpeed = this.walkSpeedO = this.walkPosition = 0;
       this.flap = this.oFlap = this.flapSpeed = this.oFlapSpeed = 0;
@@ -415,9 +430,17 @@
       this.extraAnimations = [];
       this.animator = new P.EntityAnimator(this);
     }
+    get variant() { return this._variant; }
+    set variant(value) {
+      if (this.cubeMob) value = Number.isFinite(value) ? P.clamp(Math.floor(value), 1, 127) : 1;
+      this._variant = value;
+      this.updateDimensions();
+    }
     updateDimensions() {
       const def = this.definition(), dimensions = def && def.dimensions || {}, baby = this.baby && dimensions.baby;
-      const box = baby && baby.collision || def && ((def.variantCollisions || {})[this.variant] || def.collision), scale = baby ? baby.scale : dimensions.scale == null ? 1 : dimensions.scale;
+      const box = baby && baby.collision || def && ((def.variantCollisions || {})[this.variant] || def.collision);
+      let scale = baby ? baby.scale : dimensions.scale == null ? 1 : dimensions.scale;
+      if (this.cubeMob && !(def && def.variantCollisions && def.variantCollisions[this.variant])) scale *= this.variant;
       if (box) { this.halfWidth = box.width * scale / 2; this.height = box.height * scale; }
       else if (this.type === "minecraft:evocation_fang") { this.halfWidth = 0.25; this.height = 0.8; }
     }

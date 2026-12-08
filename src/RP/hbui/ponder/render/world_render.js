@@ -101,7 +101,14 @@
   };
   // Faces meet at their actual shared edges. Extending each face beyond them exposes thin
   // strips of the adjoining faces when depth sorting, making the block look like stacked shells.
-  const corners = (m, p, face) => [face.o, face.u, face.v].map(c => M.apply(m, p[0] + c[0], p[1] + c[1], p[2] + c[2]));
+  function corners(m, p, face, grow) {
+    const g = grow || 0, o = face.o;
+    const at = (du, dv) => M.apply(m,
+      p[0] + o[0] + du * (face.u[0] - o[0]) + dv * (face.v[0] - o[0]),
+      p[1] + o[1] + du * (face.u[1] - o[1]) + dv * (face.v[1] - o[1]),
+      p[2] + o[2] + du * (face.u[2] - o[2]) + dv * (face.v[2] - o[2]));
+    return g ? [at(-g, -g), at(1 + g, -g), at(-g, 1 + g)] : [at(0, 0), at(1, 0), at(0, 1)];
+  }
   // Whether a face with outward normal `n` faces the viewer (GUI z grows towards the screen).
   const facing = (m, n) => m[8] * n[0] + m[9] * n[1] + m[10] * n[2] > 0;
 
@@ -118,7 +125,7 @@
     });
     P.particleItems(scene, pt).forEach(p => items.push(p));
     P.entityItems(scene, pt).forEach(p => items.push(p));
-    const blockPx = 30 * scene.scaleFactor, size = Math.max(16, Math.round(blockPx * P.view.cssPerGui));
+    const blockPx = 30 * scene.scaleFactor, grow = 0.5 / blockPx, size = Math.max(16, Math.round(blockPx * P.view.cssPerGui));
     // Scene elements drawing an entity (createBirb, createCart): renderItems(scene, sceneMatrix, pt, blockPx).
     const base = scene.transform.matrix(pt);
     scene.elements.forEach(e => { if (e.visible && e.renderItems) e.renderItems(scene, base, pt, blockPx).forEach(p => items.push(p)); });
@@ -139,9 +146,9 @@
       it.b.faces.forEach((f, i) => {
         const face = f[1];
         if (!facing(it.m, face.n)) return;
-        const c = corners(it.m, it.b.p, face);
-        const src = it.b.model.faces[f[0]], tex = P.textureAt(src);
-        shadeImage(d, src, c[0], c[1], c[2], [0, 0], [1, 0], [0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], filterOf(P.SHADE[f[0]] * it.light, it.b.model.tint), size, null, tex && tex.ao && it.b.ao ? it.b.ao[i] : null);
+        const c = corners(it.m, it.b.p, face, it.b.model.opaque ? grow : 0);
+        const src = it.b.model.faces[f[0]];
+        d.texturedQuad(src, c[0], c[1], c[2], filterOf(P.SHADE[f[0]] * it.light, it.b.model.tint), size);
         if (stage != null) d.texturedQuad(destroyStage(stage), c[0], c[1], c[2], null, size);
       });
     });
@@ -151,7 +158,9 @@
   const animationTicks = () => Date.now() / 50;
 
   function shadeImage(d, src, o, u, v, a, b, c, clip, filter, size, tile, ao, water) {
-    if (!ao || ao.every(n => n > 0.9999)) { d.texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, null, null, null, water); return; }
+    // Keep faces as single clipped quads in Gameface to avoid per-triangle mask-image surfaces.
+    d.texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, null, null, null, water);
+    return;
     const triangles = clip.length === 3 ? [[0, 1, 2]] : [[0, 1, 2], [0, 2, 3]];
     triangles.forEach(indices => {
       const points = indices.map(i => clip[i]), values = indices.map(i => 1 - ao[i]);
@@ -169,9 +178,14 @@
   // `color` [r, g, b] its own (a bed's or banner's dye).
   function drawQuads(d, m, quads, light, size, stage, tint, ticks, foil) {
     const list = [];
+    const grow = 0.5 / Math.max(16, size / P.view.cssPerGui);
     quads.forEach(q => {
       if (!q.twoSided && !facing(m, q.n)) return;
-      const o = M.apply(m, ...q.o), u = M.apply(m, ...q.u), v = M.apply(m, ...q.v);
+      const g = q.solid && q.eu && q.ev ? grow : 0;
+      const at = (p, su, sv) => g
+        ? M.apply(m, p[0] + (q.eu[0] * su + q.ev[0] * sv) * g, p[1] + (q.eu[1] * su + q.ev[1] * sv) * g, p[2] + (q.eu[2] * su + q.ev[2] * sv) * g)
+        : M.apply(m, ...p);
+      const o = at(q.o, -1, -1), u = at(q.u, 1, -1), v = at(q.v, -1, 1);
       // A triangle's centre, else the parallelogram's.
       list.push({ q, o, u, v, depth: q.uvs && q.uvs.length === 3 ? (o[2] + u[2] + v[2]) / 3 : (u[2] + v[2]) / 2, i: list.length });
     });

@@ -15,8 +15,10 @@
   const shared = new Map(); // "namespace:path" -> English default
 
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  const modIdOf = p => (typeof p.getModId === "function" ? p.getModId() : p.modId);
+  P.pluginModId = modIdOf;
   P.addPlugin = function (plugin) {
-    const key = p => (p.getModId() === "create" ? "" : p.getModId());
+    const key = p => (modIdOf(p) === "create" ? "" : modIdOf(p));
     let i = 0;
     while (i < plugins.length && cmp(key(plugins[i]), key(plugin)) < 0) i++;
     plugins.splice(i, 0, plugin);
@@ -172,10 +174,10 @@
   // Rebuild the registries when another pack's plugins arrive.
   P.registerAll = function () {
     scenes.clear(); tags.clear(); listedTags.length = 0; tagItems.clear(); shared.clear(); P.registeredText.clear();
-    plugins.forEach(p => { if (p.registerScenes) p.registerScenes(new SceneHelper(p.getModId())); });
-    plugins.forEach(p => { if (p.registerTags) p.registerTags(new TagHelper(p.getModId())); });
+    plugins.forEach(p => { if (p.registerScenes) p.registerScenes(new SceneHelper(modIdOf(p))); });
+    plugins.forEach(p => { if (p.registerTags) p.registerTags(new TagHelper(modIdOf(p))); });
     plugins.forEach(p => { if (p.registerSharedText) p.registerSharedText({ registerSharedText: (key, en) => {
-      const id = loc(p.getModId(), key); shared.set(id, en);
+      const id = loc(modIdOf(p), key); shared.set(id, en);
       P.registerText(id.replace(":", ".ponder.shared."), en);
     } }); });
     const exclusions = [];

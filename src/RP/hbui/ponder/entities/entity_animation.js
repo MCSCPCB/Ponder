@@ -16,6 +16,14 @@
       const owner = current.entity.owner;
       return owner ? owner.animator.variables["variable." + name.slice(22)] || 0 : 0;
     }
+    // Vanilla supplies cat's variable.state in native code; unset (0) makes resting cats sneak.
+    if (name === "variable.state" && current.entity.type === "minecraft:cat") {
+      if (current.query("is_lying_down") || current.variables["variable.liedown_amount"] > 0) return 4;
+      if (current.query("is_sitting")) return 2;
+      if (current.query("is_sprinting")) return 1;
+      if (current.query("is_sneaking")) return 0;
+      return 3;
+    }
     return undefined;
   };
 

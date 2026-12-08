@@ -159,15 +159,19 @@
 
   P.translate = function (key) {
     const args = Array.prototype.slice.call(arguments, 1).map(String);
-    const group = window.__commands__.coreTranslateCommandGroup;
+    const group = window.__commands__ && window.__commands__.coreTranslateCommandGroup;
+    if (!group || !group.translate) return key;
     // Bedrock .lang files write line breaks as ~LINEBREAK~.
     return group.translate.callable.call(group.translate, key, args).split("~LINEBREAK~").join("\n");
   };
   // Language.has: the table knows the key.
   P.hasTranslation = key => P.translate(key) !== key;
 
-  // PonderLocalization: missing translations show their key, as in Java's player view.
-  P.localize = key => P.translate(key);
+  // PonderLocalization: use .lang translation when present, otherwise fall back to registered text.
+  P.localize = (key, fallback) => {
+    const t = P.translate(key);
+    return t !== key ? t : (fallback != null ? fallback : key);
+  };
 
   // Bedrock's flattened block ids keep the names of the blocks they were split from: vanilla's
   // .lang has tile.wool.white.name, not tile.white_wool.name. Colour words come in two spellings.

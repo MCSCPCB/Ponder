@@ -196,7 +196,8 @@
 
   // SpriteSet.get(age, lifetime) includes the final frame at the end of the lifetime.
   function sprite(name, age, lifetime) {
-    const frames = P.vanilla.client.particles[name];
+    const frames = P.vanilla.client && P.vanilla.client.particles && P.vanilla.client.particles[name];
+    if (!frames || !frames.length) return { src: "pack://textures/particle/particles.png?filtering=point", u: 0, v: 0, size: 8, texSize: 128 };
     return frames[P.clamp(Math.floor(age * (frames.length - 1) / Math.max(1, lifetime)), 0, frames.length - 1)];
   }
   class SpriteParticle extends Particle {
@@ -205,7 +206,8 @@
       this.frame = Math.random(); this.animated = false;
     }
     sprite() {
-      const frames = P.vanilla.client.particles[this.kind];
+      const frames = P.vanilla.client && P.vanilla.client.particles && P.vanilla.client.particles[this.kind];
+      if (!frames || !frames.length) return { src: "pack://textures/particle/particles.png?filtering=point", u: 0, v: 0, size: 8, texSize: 128 };
       return this.animated ? sprite(this.kind, this.age, this.lifetime) : frames[Math.floor(this.frame * frames.length)];
     }
   }

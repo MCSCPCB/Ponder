@@ -127,7 +127,7 @@
           this.widgets.push(b);
           layout.next();
         });
-        const mod = P.plugins.find(p => p.getModId() === entry[0]);
+        const mod = P.plugins.find(p => P.pluginModId(p) === entry[0]);
         this.entries.push({ name: (mod && mod.name) || entry[0], count: tags.length, area: layout.area, y: yOffset });
         yOffset += 68;
       });

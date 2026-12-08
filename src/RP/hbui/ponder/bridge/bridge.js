@@ -9,11 +9,13 @@
   const MARKER = /ponder:([a-z0-9_.-]+:[a-z0-9_./-]+#\d+);/;
   const ADDONS = /ponder\.addons:(\[[^;]*\]);/;
   const CLOSE_LABEL = "ponder:close;"; // the behavior pack's own close button
-  const GROUP = "vanillaCoreDataStoreSetCommandGroup";
+  const GROUP = "vanillaDduiDataStoreSetCommandGroup";
+  const SCREEN_ID_QUERY = "vanilla.ddui.screenId";
+  const DEFINITION_QUERY = "vanilla.CoreDataDrivenUIDefinitionQuery";
+  const STRING_QUERY = "vanilla.ddui.string";
   const bridge = (P.bridge = { screenId: "", definition: "", tree: null, data: {}, form: null, item: null, onOpen: null, onClose: null });
 
-  // Vanilla ids are uint32 hashes. The 1.26.51 baseline passes numbers; tools/adapter detects
-  // the target driver's type and sets QUERY_ID. Ours count down from the top of the range.
+  // Vanilla 1.26.5x/6x subscription ids are uint32 numbers. Ours count down from the top.
   const QUERY_ID = "ponder:query-id/number";
   let nextId = 0xffffffff;
   // Set while Ponder itself triggers, so the debug trace can tell its calls from vanilla's.
@@ -57,8 +59,8 @@
   }
   // The definition only binds the form's text to a data store path ("$.minecraft.custom_form_data_
   // {instanceId}"); the text itself is read from there, as vanilla's getString binding does. The
-  // behavior pack puts the markers in the title and the first two labels.
-  const FIELDS = ["title", "layout[0].text", "layout[1].text"];
+  // behavior pack puts the complete request in both the title and first label.
+  const FIELDS = ["title", "layout[0].text"];
   let dropData = [], dataPath = "";
   function watchData() {
     const m = /^\$\.([^.\s]+)\.([^.\s]+)$/m.exec(bridge.definition);
@@ -67,7 +69,8 @@
     dataPath = path;
     dropData.forEach(drop => drop());
     bridge.data = {};
-    dropData = m ? FIELDS.map(field => subscribe("vanillaCoreDataStoreStringQuery", [m[1], m[2], field, false], value => {
+    dropData = m ? FIELDS.map(field => subscribe(STRING_QUERY, [m[1], m[2], field, false], value => {
+      if (path !== dataPath) return;
       bridge.data[field] = value && value.value != null ? String(value.value) : "";
       if (P.DEBUG) P.log("data", field, bridge.data[field].slice(0, 80));
     })) : [];
@@ -75,7 +78,7 @@
 
   let dropDefinition = null;
   function watchScreen() {
-    subscribe("vanillaCoreDataDrivenUIScreenIdQuery", [], value => {
+    subscribe(SCREEN_ID_QUERY, [], value => {
       // Passed on as it came, the way vanilla does: the definition query checks its type.
       const screenId = value && value.screenId != null ? value.screenId : "";
       if (screenId === bridge.screenId) return;
@@ -84,7 +87,8 @@
       bridge.definition = "";
       bridge.tree = null;
       if (dropDefinition) dropDefinition();
-      dropDefinition = screenId ? subscribe("vanilla.CoreDataDrivenUIDefinitionQuery", [1, screenId], def => {
+      dropDefinition = screenId ? subscribe(DEFINITION_QUERY, [1, screenId], def => {
+        if (screenId !== bridge.screenId) return;
         bridge.tree = def;
         bridge.definition = strings(def, []).join("\n");
         if (P.DEBUG) P.log("definition", bridge.definition.slice(0, 300).replace(/\n/g, " | "));
@@ -94,25 +98,39 @@
     });
   }
 
-  // A marker, from the form's data, its definition, or else the text Ore UI rendered.
-  function find(pattern) {
-    let m = pattern.exec(FIELDS.map(field => bridge.data[field] || "").join("\n"));
-    if (m) return m[1];
-    m = pattern.exec(bridge.definition);
-    if (m) return m[1];
+  // Keep fields separate: a title can arrive before the label, and a new title must never
+  // borrow an old form's plugins. Each complete field carries both markers.
+  function formTexts() {
+    const texts = FIELDS.map(field => bridge.data[field] || "");
+    strings(bridge.tree, texts);
     const root = document.getElementById("root");
-    if (!root) return null;
-    m = pattern.exec(root.textContent || "");
-    if (m) return m[1];
-    const texts = root.getElementsByTagName("fast-text");
-    for (let i = 0; i < texts.length; i++) {
-      m = pattern.exec(texts[i].getAttribute("text") || texts[i].text || "");
+    if (root) {
+      texts.push(root.textContent || "");
+      const nodes = root.getElementsByTagName("fast-text");
+      for (let i = 0; i < nodes.length; i++) texts.push(nodes[i].getAttribute("text") || nodes[i].text || "");
+    }
+    return texts;
+  }
+  function find(pattern) {
+    for (const text of formTexts()) {
+      const m = pattern.exec(text);
       if (m) return m[1];
     }
     return null;
   }
-  // The other authors' plugins the behavior pack knows of: [{ modId, script }].
-  const findAddons = () => JSON.parse(find(ADDONS) || "[]");
+  // null means that the request is still arriving; [] explicitly means no external plugins.
+  function findAddons(form) {
+    for (const text of formTexts()) {
+      const marker = MARKER.exec(text), match = ADDONS.exec(text);
+      if (!marker || marker[1] !== form || !match) continue;
+      const addons = JSON.parse(match[1]);
+      if (!Array.isArray(addons) || addons.some(a => !a || typeof a.modId !== "string" || typeof a.script !== "string")) {
+        throw new Error("Invalid Ponder plugin list for " + form);
+      }
+      return addons;
+    }
+    return null;
+  }
 
   function setVanillaHidden(hidden) {
     const root = document.getElementById("root");
@@ -121,24 +139,38 @@
 
   // bridge.form is the form on screen, "<item id>#<stamp>", and `closed` the last one Ponder
   // closed itself: a closed form's data can stay as it was (1.26.60), so that one is not read as
-  // open again. A form with no scene is closed through the same native binding.
-  let closed = null;
+  // open again. `gaveUp` is set when Ponder shows nothing for the form, which is then vanilla's.
+  let closed = null, started = false, waiting = false;
   function poll() {
+    P.flushLogs();
     let form = find(MARKER);
     if (!form && !bridge.form) setVanillaHidden(false);
     if (form === closed) form = null;
-    if (form === bridge.form) return;
-    if (bridge.form && bridge.onClose) bridge.onClose();
-    bridge.form = form;
-    bridge.item = form && form.slice(0, form.lastIndexOf("#"));
-    setVanillaHidden(!!form);
-    if (!form) return;
+    if (form !== bridge.form) {
+      if (bridge.form && bridge.onClose) bridge.onClose();
+      bridge.form = form;
+      bridge.item = form && form.slice(0, form.lastIndexOf("#"));
+      started = waiting = false;
+      setVanillaHidden(!!form);
+    }
+    if (!form || started) return;
     const dismiss = () => {
       if (bridge.form !== form) return;
       bridge.close();
     };
-    new Promise(resolve => resolve(bridge.onOpen(bridge.item, findAddons()))).then(shown => { if (!shown) dismiss(); },
-      e => { P.log("open failed:", e && e.message); dismiss(); });
+    let addons;
+    try { addons = findAddons(form); }
+    catch (e) { P.error("invalid form", form, e); dismiss(); return; }
+    if (addons === null) {
+      if (!waiting) P.log("waiting for complete form", form);
+      waiting = true;
+      return;
+    }
+    started = true;
+    setVanillaHidden(true);
+    P.log("request", form, "addons=" + JSON.stringify(addons));
+    new Promise(resolve => resolve(bridge.onOpen(bridge.item, addons))).then(shown => { if (!shown) dismiss(); },
+      e => { P.error("open failed:", form, e); dismiss(); });
   }
 
   // Presses the vanilla button showing `label`: the innermost element with that text gets the

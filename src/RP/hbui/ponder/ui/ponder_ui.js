@@ -30,7 +30,7 @@
       if (!pending) {
         const assets = P.entityPreparation(scene.entityTypes);
         pending = { jobs: scene.prepare.concat(assets.jobs), next: 0,
-          nodes: Math.min(1024, this.d.used + assets.faces * 2), layers: Math.min(512, this.d.layers.length + assets.faces) };
+          nodes: Math.min(1024, this.d.used + assets.faces * 2), layers: 0 };
         this.preparations.set(scene, pending);
       }
       // At most four asset jobs and sixteen entries per DOM pool per rendered frame. The

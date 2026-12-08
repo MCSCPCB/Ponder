@@ -1,0 +1,33 @@
+vanilla.ponder.tag.ponder_debug=Ponder Showcase
+vanilla.ponder.tag.ponder_debug.description=Default demonstration scenes from Java Ponder (DebugScenes)
+
+vanilla.ponder.debug_coords.header=Coordinate Space
+vanilla.ponder.debug_coords.text_1=Das X axis
+vanilla.ponder.debug_coords.text_2=Das Y axis
+vanilla.ponder.debug_coords.text_3=Das Z axis
+
+vanilla.ponder.debug_blocks.header=Changing Blocks
+vanilla.ponder.debug_blocks.text_1=Blocks can be modified
+
+vanilla.ponder.debug_fluids.header=Showing Fluids
+vanilla.ponder.debug_fluids.text_1=Fluid rendering test.
+vanilla.ponder.debug_fluids.text_2=wut?
+
+vanilla.ponder.debug_baseplate.header=Out of bounds / configureBasePlate
+vanilla.ponder.debug_baseplate.text_1=Blocks outside of the base plate do not affect scaling
+vanilla.ponder.debug_baseplate.text_2=configureBasePlate() makes sure of that.
+
+vanilla.ponder.debug_particles.header=Emitting particles
+vanilla.ponder.debug_particles.text_1=Incoming...
+
+vanilla.ponder.debug_controls.header=Basic player interaction
+
+vanilla.ponder.debug_birbs.header=Birbs
+vanilla.ponder.debug_birbs.text_1=More birbs = More interesting
+vanilla.ponder.debug_birbs.text_2=Point of Interest
+
+vanilla.ponder.debug_sections.header=Sections
+vanilla.ponder.debug_sections.text_1=This Section got merged to base.
+vanilla.ponder.debug_sections.text_2=This Section renders independently.
+vanilla.ponder.debug_sections.text_3=Seamless substitution of blocks
+vanilla.ponder.debug_sections.text_4=Up, up and away.

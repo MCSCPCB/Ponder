@@ -175,341 +175,64 @@
 
   // A colour multiplier with unchanged alpha commutes with source-over compositing. Other
   // filters (including entity alpha tests) can only be shared by faces that do not overlap.
-  const linearFilters = new Map();
-  function linearFilter(filter) {
-    if (!filter) return true;
-    if (linearFilters.has(filter)) return linearFilters.get(filter);
-    const m = /^coh-color-matrix\(([^)]+)\)$/.exec(filter), values = m ? m[1].split(",").map(Number) : [];
-    const linear = values.length === 20 && values.every((v, i) =>
-      i === 0 || i === 6 || i === 12 ? v >= 0 && v <= 1 : v === (i === 18 ? 1 : 0));
-    linearFilters.set(filter, linear);
-    return linear;
-  }
-  function faceBounds(points) {
-    return [Math.min(...points.map(p => p[0])), Math.min(...points.map(p => p[1])),
-      Math.max(...points.map(p => p[0])), Math.max(...points.map(p => p[1]))];
-  }
-  // Convex texture faces are separated if either polygon has an edge whose normal separates
-  // them. Leave a CSS pixel on each side for the rasterizer's antialiasing fringe.
-  function facesOverlap(a, b) {
-    const gap = 2 / P.view.cssPerGui, x = a.bounds, y = b.bounds;
-    if (x[2] + gap < y[0] || y[2] + gap < x[0] || x[3] + gap < y[1] || y[3] + gap < x[1]) return false;
-    for (const points of [a.points, b.points]) for (let i = 0; i < points.length; i++) {
-      const p = points[i], q = points[(i + 1) % points.length], nx = q[1] - p[1], ny = p[0] - q[0], length = Math.hypot(nx, ny);
-      if (length < 1e-7) continue;
-      const project = v => (v[0] * nx + v[1] * ny) / length;
-      const u = a.points.map(project), v = b.points.map(project);
-      if (Math.max(...u) + gap < Math.min(...v) || Math.max(...v) + gap < Math.min(...u)) return false;
-    }
-    return true;
-  }
-  function placeChildren(parent, children) {
-    children.forEach((child, i) => { if (parent.children[i] !== child) parent.insertBefore(child, parent.children[i] || null); });
-  }
-
-  // World faces keep their GUI depth until painting. A face's centre cannot order a long
-  // banner against its pole, or intersecting model parts. Partition their planes instead,
-  // splitting a crossing polygon while keeping its image mapping. GUI z grows towards us.
-  const DEPTH_EPSILON = 1e-6;
-  function facePlane(points) {
-    const o = points[0];
-    for (let i = 1; i + 1 < points.length; i++) {
-      const u = points[i].map((n, k) => n - o[k]), v = points[i + 1].map((n, k) => n - o[k]), det = u[0] * v[1] - u[1] * v[0];
-      if (Math.abs(det) < 1e-9) continue;
-      const a = (u[2] * v[1] - v[2] * u[1]) / det, b = (v[2] * u[0] - u[2] * v[0]) / det;
-      return [a, b, o[2] - a * o[0] - b * o[1]];
-    }
-    return null;
-  }
-  const planeDistance = (plane, p) => p[2] - plane[0] * p[0] - plane[1] * p[1] - plane[2];
-  // BoatModel's water patch writes depth without colour. Remove only the water behind its
-  // projected polygon; the remaining pieces keep their original texture mapping.
-  function maskWater(face, mask) {
-    const overlap = overlapDepth(face, mask);
-    if (!overlap || overlap[0] > DEPTH_EPSILON) return [face];
-    let area = 0;
-    mask.points.forEach((p, i) => { const q = mask.points[(i + 1) % mask.points.length]; area += p[0] * q[1] - q[0] * p[1]; });
-    const sign = Math.sign(area), planes = mask.points.map((p, i) => {
-      const q = mask.points[(i + 1) % mask.points.length];
-      return v => ((q[0] - p[0]) * (v[1] - p[1]) - (q[1] - p[1]) * (v[0] - p[0])) * sign;
-    });
-    planes.push(p => -planeDistance(mask.plane, p));
-    const out = [];
-    let inside = face.points;
-    planes.forEach(distance => {
-      const keep = [], next = [];
-      if (!inside.length) return;
-      let p = inside[inside.length - 1], a = distance(p);
-      inside.forEach(q => {
-        const b = distance(q);
-        if (a < 0 && b > 0 || a > 0 && b < 0) {
-          const t = a / (a - b), at = p.map((v, i) => v + (q[i] - v) * t);
-          keep.push(at); next.push(at);
-        }
-        if (b < 0) keep.push(q); else next.push(q);
-        p = q; a = b;
-      });
-      if (keep.length >= 3 && facePlane(keep)) out.push({ node: face.node, points: keep, plane: face.plane, bounds: faceBounds(keep) });
-      inside = next;
-    });
-    return out;
-  }
-  function partitionFaces(faces) {
-    if (faces.length < 2) return faces;
-    // Sample partition planes to limit both image fragments and tree depth.
-    let plane = faces[0].plane, best = Infinity;
-    for (const i of new Set([0, Math.floor(faces.length / 4), Math.floor(faces.length / 2), Math.floor(faces.length * 3 / 4), faces.length - 1])) {
-      const p = faces[i].plane;
-      let back = 0, front = 0, splits = 0;
-      faces.forEach(f => {
-        const d = f.points.map(v => planeDistance(p, v)), lo = Math.min(...d) < -DEPTH_EPSILON, hi = Math.max(...d) > DEPTH_EPSILON;
-        if (lo) back++; if (hi) front++; if (lo && hi) splits++;
-      });
-      const score = splits * 8 + Math.abs(back - front);
-      if (score < best) { best = score; plane = p; }
-    }
-    const back = [], front = [], same = [];
-    faces.forEach(f => {
-      const distances = f.points.map(v => planeDistance(plane, v));
-      const lo = Math.min(...distances) < -DEPTH_EPSILON, hi = Math.max(...distances) > DEPTH_EPSILON;
-      if (!lo && !hi) { same.push(f); return; }
-      if (!hi) { back.push(f); return; }
-      if (!lo) { front.push(f); return; }
-      const neg = [], pos = [];
-      let v = f.points[f.points.length - 1], d = distances[distances.length - 1];
-      f.points.forEach((w, i) => {
-        const e = distances[i];
-        if ((d < -DEPTH_EPSILON && e > DEPTH_EPSILON) || (d > DEPTH_EPSILON && e < -DEPTH_EPSILON)) {
-          const t = d / (d - e), at = v.map((n, k) => n + t * (w[k] - n));
-          neg.push(at); pos.push(at);
-        }
-        if (e <= DEPTH_EPSILON) neg.push(w);
-        if (e >= -DEPTH_EPSILON) pos.push(w);
-        v = w; d = e;
-      });
-      back.push({ node: f.node, plane: f.plane, points: neg });
-      front.push({ node: f.node, plane: f.plane, points: pos });
-    });
-    // Coplanar images retain their order (a banner's base, then its patterns).
-    return partitionFaces(back).concat(same, partitionFaces(front));
-  }
-  // Only overlapping screen regions constrain the paint order. Partition just the cycles
-  // in that order: extending every plane across the scene would split unrelated models too.
-  // Pair tests run sequentially; reuse their clipped vertices instead of allocating them
-  // for every overlapping pair. The original face vertices are never written into.
-  const overlapBuffers = [[], []];
-  function overlapDepth(a, b) {
-    const x = a.bounds, y = b.bounds;
-    if (x[2] <= y[0] || y[2] <= x[0] || x[3] <= y[1] || y[3] <= x[1]) return null;
-    let points = a.points;
-    const clip = b.points;
-    let area = 0;
-    for (let i = 0; i < clip.length; i++) {
-      const p = clip[i], q = clip[(i + 1) % clip.length];
-      area += p[0] * q[1] - q[0] * p[1];
-    }
-    const sign = Math.sign(area);
-    let length = points.length, buffer = 0;
-    for (let i = 0; i < clip.length && length; i++) {
-      const p = clip[i], q = clip[(i + 1) % clip.length], dx = q[0] - p[0], dy = q[1] - p[1];
-      let outside = false;
-      for (let j = 0; j < length; j++) {
-        const v = points[j];
-        if ((dx * (v[1] - p[1]) - dy * (v[0] - p[0])) * sign < 0) { outside = true; break; }
-      }
-      if (!outside) continue;
-      const next = overlapBuffers[buffer];
-      buffer = 1 - buffer;
-      let count = 0, v = points[length - 1], d = (dx * (v[1] - p[1]) - dy * (v[0] - p[0])) * sign;
-      for (let j = 0; j < length; j++) {
-        const w = points[j], e = (dx * (w[1] - p[1]) - dy * (w[0] - p[0])) * sign;
-        if ((d < 0 && e > 0) || (d > 0 && e < 0)) {
-          const t = d / (d - e), at = next[count] || (next[count] = [0, 0, 0]);
-          for (let k = 0; k < 3; k++) at[k] = v[k] + t * (w[k] - v[k]);
-          count++;
-        }
-        if (e >= 0) {
-          const at = next[count] || (next[count] = [0, 0, 0]);
-          at[0] = w[0]; at[1] = w[1]; at[2] = w[2]; count++;
-        }
-        v = w; d = e;
-      }
-      points = next; length = count;
-    }
-    if (length < 3) return null;
-    area = 0;
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < length; i++) {
-      const p = points[i], q = points[(i + 1) % length], d = planeDistance(b.plane, p);
-      area += p[0] * q[1] - q[0] * p[1];
-      lo = Math.min(lo, d); hi = Math.max(hi, d);
-    }
-    return Math.abs(area) > 1e-8 ? [lo, hi] : null;
-  }
-  function depthOrder(faces) {
-    const edges = faces.map(() => []);
-    for (let i = 0; i < faces.length; i++) for (let j = i + 1; j < faces.length; j++) {
-      const range = overlapDepth(faces[i], faces[j]);
-      if (!range) continue;
-      const back = range[0] < -DEPTH_EPSILON, front = range[1] > DEPTH_EPSILON;
-      if (back || !front) edges[i].push(j);
-      if (front) edges[j].push(i);
-    }
-    // Tarjan's components put every intersecting pair and any longer ordering cycle in one
-    // group. Their reverse completion order is a valid painter order for all other faces.
-    const index = faces.map(() => -1), low = [], stack = [], active = new Set(), groups = [];
-    let next = 0;
-    const visit = i => {
-      index[i] = low[i] = next++; stack.push(i); active.add(i);
-      for (const j of edges[i]) {
-        if (index[j] < 0) { visit(j); low[i] = Math.min(low[i], low[j]); }
-        else if (active.has(j)) low[i] = Math.min(low[i], index[j]);
-      }
-      if (low[i] !== index[i]) return;
-      const group = [];
-      let j;
-      do { j = stack.pop(); active.delete(j); group.push(j); } while (j !== i);
-      groups.push(group.sort((a, b) => a - b));
-    };
-    for (let i = faces.length - 1; i >= 0; i--) if (index[i] < 0) visit(i);
-    const ordered = [];
-    groups.reverse().forEach(group => ordered.push(...partitionFaces(group.map(i => faces[i]))));
-    return ordered;
-  }
-
   class DrawList {
     constructor(container) {
       this.root = container;
       this.nodes = [];
+      this.pools = new Map();
       this.used = 0;
-      this.layers = [];
-      this.waterMasks = [];
+      this.frame = 0;
+      this.imageBindings = 0;
+      this.mappedFaces = 0;
+      this.faceFilterPixels = 0;
     }
-    begin() { this.used = 0; this.waterMasks = []; }
-    waterMask(points) {
-      const plane = facePlane(points);
-      if (plane) this.waterMasks.push({ points, plane, bounds: faceBounds(points) });
+    begin() {
+      this.used = 0;
+      this.frame++;
+      this.mappedFaces = 0;
+      this.faceFilterPixels = 0;
+      this.pools.forEach(pool => { pool.used = 0; });
     }
-    // Grow the same pools in small steps during a scene's intro. These nodes stay hidden
-    // until a draw uses them; reserving never submits faces or changes the current frame.
-    reserve(nodes, layers) {
-      const end = Math.min(nodes, this.nodes.length + 16);
-      while (this.nodes.length < end) {
-        const n = this.node();
-        n.kind = "image";
-        n.img = document.createElement("img"); n.el.appendChild(n.img);
+    waterMask() { /* Kept for caller compatibility; painter order avoids per-frame BSP splitting. */ }
+    reserve() { /* Pools grow on demand and retain their image bindings across frames. */ }
+    end() {
+      this.nodes.forEach(n => { if (n.frame !== this.frame) this.style(n, "display:none"); });
+    }
+    // Pools are per kind and image URL. Sorting faces or inserting entities changes only
+    // transforms and z-index draw order, never a live image's src or native texture ownership.
+    take(kind, src, mapped) {
+      const key = kind === "image" ? (mapped ? "mapped:" : "image:") + src : kind;
+      let pool = this.pools.get(key);
+      if (!pool) { pool = { nodes: [], used: 0 }; this.pools.set(key, pool); }
+      let n = pool.nodes[pool.used++];
+      if (!n) {
+        const el = document.createElement("div");
+        this.root.appendChild(el);
+        n = { el, css: "", kind, text: "", img: null, src: src || "", imgCss: "", clip: null, clipCss: "", shade: null, glint: null, glintImage: null };
+        if (kind === "image") {
+          if (mapped) { n.clip = document.createElement("div"); n.el.appendChild(n.clip); }
+          n.img = document.createElement("img");
+          n.img.src = src;
+          (n.clip || n.el).appendChild(n.img);
+          this.imageBindings++;
+        }
+        pool.nodes.push(n);
         this.nodes.push(n);
       }
-      const endLayers = Math.min(layers, this.layers.length + 16);
-      while (this.layers.length < endLayers) this.layers.push(this.layer());
-    }
-    node() {
-      const el = document.createElement("div");
-      const n = { el, css: "", kind: "box", text: "", img: null, src: "", imgCss: "" };
-      this.style(n, "display:none");
-      this.root.appendChild(el);
-      return n;
-    }
-    layer() {
-      const el = document.createElement("div"), inner = document.createElement("div");
-      el.appendChild(inner);
-      return this.style({ el, inner, css: "", offset: "" }, "display:none");
-    }
-    end() {
-      const ordered = [], original = this.used;
-      for (let i = 0; i < original;) {
-        const n = this.nodes[i];
-        if (!n.face || !n.face.plane) { ordered.push(n); i++; continue; }
-        const faces = [];
-        while (i < original && this.nodes[i].face && this.nodes[i].face.plane) {
-          const node = this.nodes[i++];
-          let pieces = [{ node, points: node.face.points, plane: node.face.plane, bounds: node.face.bounds }];
-          if (node.face.water) this.waterMasks.forEach(mask => { pieces = pieces.reduce((out, face) => out.concat(maskWater(face, mask)), []); });
-          faces.push(...pieces);
-          if (!pieces.length) this.style(node, "display:none");
-        }
-        const kept = new Set();
-        depthOrder(faces).forEach(f => {
-          const node = f.node;
-          if (f.points === node.face.points) { ordered.push(node); kept.add(node); return; }
-          // A fragment uses the original image-to-screen transform; only its clip changes.
-          const map = node.face.map, clip = f.points.map(p => {
-            const x = p[0] - map.x, y = p[1] - map.y, det = map.jx[0] * map.jy[1] - map.jx[1] * map.jy[0];
-            return [(x * map.jy[1] - y * map.jy[0]) / det, (y * map.jx[0] - x * map.jx[1]) / det];
-          });
-          if (map.text) this.projectedText(map.text, map.o, map.u, map.v, map.color, clip, map.style);
-          else this.texturedQuadMap(node.src, map.o, map.u, map.v, map.a, map.b, map.c, clip, node.filter, map.size, map.tile, node.blend, map.shade, map.glint, node.face.water);
-          ordered.push(this.nodes[this.used - 1]);
-        });
-        faces.forEach(f => { if (!kept.has(f.node)) this.style(f.node, "display:none"); });
-      }
-      for (let i = this.used; i < this.nodes.length; i++) this.style(this.nodes[i], "display:none");
-      const batches = [];
-      for (const n of ordered) {
-        if (!n.face) { batches.push({ node: n }); continue; }
-        let batch = null;
-        for (let j = batches.length - 1; j >= 0; j--) {
-          const b = batches[j];
-          if (b.node) break;
-          // Appending to a previous layer moves this face behind the intervening layers.
-          // Only cross layers whose faces are disjoint from it.
-          if (b.filter === n.filter && b.blend === n.blend && !n.blend && linearFilter(n.filter)) { batch = b; break; }
-          if (b.nodes.some(other => facesOverlap(n.face, other.face))) break;
-          if (b.filter === n.filter && b.blend === n.blend) { batch = b; break; }
-        }
-        if (!batch) batches.push(batch = { filter: n.filter, blend: n.blend, nodes: [] });
-        batch.nodes.push(n);
-      }
-      const children = [];
-      let used = 0;
-      batches.forEach(b => {
-        if (b.node) { children.push(b.node.el); return; }
-        if (!b.filter) { b.nodes.forEach(n => children.push(n.el)); return; }
-        let layer = this.layers[used++];
-        if (!layer) {
-          layer = this.layer();
-          this.layers.push(layer);
-        }
-        const boxes = b.nodes.map(n => n.face.bounds), pad = 1 / P.view.cssPerGui;
-        const x = Math.min(...boxes.map(r => r[0])) - pad, y = Math.min(...boxes.map(r => r[1])) - pad;
-        const w = Math.max(...boxes.map(r => r[2])) + pad - x, h = Math.max(...boxes.map(r => r[3])) + pad - y;
-        this.style(layer, `position:absolute;left:${P.px(x)};top:${P.px(y)};width:${P.px(w)};height:${P.px(h)};filter:${b.filter}${b.blend ? ";mix-blend-mode:" + b.blend : ""}`);
-        const offset = `position:absolute;left:${P.px(-x)};top:${P.px(-y)};width:0;height:0`;
-        if (layer.offset !== offset) { layer.inner.style.cssText = offset; layer.offset = offset; }
-        placeChildren(layer.inner, b.nodes.map(n => n.el));
-        children.push(layer.el);
-      });
-      for (let i = used; i < this.layers.length; i++) this.style(this.layers[i], "display:none");
-      placeChildren(this.root, children);
-    }
-    // The next node, emptied when it held something else: "box" (no content), "text" or "image".
-    take(kind) {
-      let n = this.nodes[this.used];
-      if (!n) n = this.nodes[this.used] = this.node();
-      this.used++;
-      n.face = null;
-      n.filter = null;
-      n.blend = null;
       if (n.shade) n.shade.style.cssText = "display:none";
       if (n.glint) n.glint.style.cssText = "display:none";
-      if (n.kind !== kind) {
-        n.el.textContent = "";
-        n.text = "";
-        n.img = null;
-        n.shade = null;
-        n.glint = n.glintImage = null;
-        n.src = n.imgCss = "";
-        n.kind = kind;
-      }
+      n.order = this.used++;
+      n.frame = this.frame;
       return n;
     }
     style(n, css) {
+      css += ";z-index:" + n.order;
       if (n.css !== css) { n.el.style.cssText = css; n.css = css; }
       return n;
     }
     // A box at (x, y), w x h GUI pixels, with extra CSS.
-    box(x, y, w, h, extra, kind) {
-      return this.style(this.take(kind || "box"), `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${P.px(x)},${P.px(y)});width:${P.px(w)};height:${P.px(h)};${extra || ""}`);
+    box(x, y, w, h, extra, kind, src) {
+      return this.style(this.take(kind || "box", src), `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${P.px(x)},${P.px(y)});width:${P.px(w)};height:${P.px(h)};${extra || ""}`);
     }
     // A polygon (GUI points relative to x, y) filled with a horizontal gradient.
     polygon(x, y, w, h, points, stops) {
@@ -527,7 +250,7 @@
       this.box(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0),
         `background-image:linear-gradient(180deg,${P.css(top)},${P.css(bottom)})`);
     }
-    // drawString: one line, top-left at (x, y); `shadow` adds Java's dark copy 1 px down-right.
+    // drawString: one line, top-left at (x, y); shadow adds Java's dark copy 1 px down-right.
     text(str, x, y, c, shadow, scale, style) {
       if (c[3] <= 0 || str === "") return;
       const s = scale || 1;
@@ -537,21 +260,19 @@
       if (n.text !== str) { n.el.textContent = str; n.text = str; }
     }
     centeredText(str, x, y, c, shadow) { this.text(str, x - P.textWidth(str) / 2, y, c, shadow); }
-    // Sign text lies on a world plane, so it participates in the same clipping and depth
-    // ordering as the board. The text stays native Ore UI text; it is not a raster snapshot.
+    // Sign text lies on a world plane, rendered as native Ore UI text.
     projectedText(str, o, u, v, color, clip, style) {
       if (!str) return;
       clip = clip || [[0, 0], [1, 0], [1, 1], [0, 1]];
-      const width = P.styledWidth([Object.assign({}, style, { text: str })]), jx = [u[0] - o[0], u[1] - o[1]], jy = [v[0] - o[0], v[1] - o[1]], k = P.view.cssPerGui;
+      const width = Math.max(1, P.styledWidth([Object.assign({}, style, { text: str })]));
+      const jx = [u[0] - o[0], u[1] - o[1]], jy = [v[0] - o[0], v[1] - o[1]], k = P.view.cssPerGui;
       const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;` +
         `transform:matrix(${jx[0] * k / width},${jx[1] * k / width},${jy[0] * k / 8},${jy[1] * k / 8},${P.num(o[0])},${P.num(o[1])});` +
         `width:${width}px;height:8px;white-space:pre;font-family:${P.FONT};font-size:8px;line-height:8px;color:${P.css(color)};shape-rendering:optimizeSpeed;clip-path:polygon(${clip.map(p => (p[0] * width) + "px " + (p[1] * 8) + "px").join(",")})` + textStyle(style, 1));
       const shown = displayText(str, style);
       if (n.text !== shown) { n.el.textContent = shown; n.text = shown; }
-      const plane = facePlane([o, u, v]), points = clip.map(p => o.map((x, i) => x + (u[i] - x) * p[0] + (v[i] - x) * p[1]));
-      n.face = { points, bounds: faceBounds(points), plane, map: { text: str, color, style, o, u, v, x: o[0], y: o[1], jx, jy } };
     }
-    // Text rotated about the horizontal line y = pivotY, seen edge-on: scaled by `sy` vertically.
+    // Text rotated about the horizontal line y = pivotY, seen edge-on: scaled by sy vertically.
     flippedText(str, x, y, c, sy, pivotY) {
       if (c[3] <= 0 || str === "" || Math.abs(sy) < 1e-3) return;
       const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;transform:matrix(1,0,0,${sy.toFixed(4)},${P.num(x)},${P.num(pivotY + (y - pivotY) * sy)});white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE)};line-height:${P.px(FONT_SIZE)};color:${P.css(c)}`);
@@ -566,94 +287,82 @@
     // A u,v region of a texture (texW x texH) drawn into x, y, w, h.
     sprite(src, u, v, uw, vh, texW, texH, x, y, w, h, alpha, filter) {
       const sx = w / uw, sy = h / vh;
-      const n = this.box(x, y, w, h, `overflow:hidden;opacity:${(alpha === undefined ? 1 : alpha).toFixed(3)}`, "image");
-      if (!n.img) { n.img = document.createElement("img"); n.el.appendChild(n.img); }
-      if (n.src !== src) { n.img.src = src; n.src = src; }
+      const n = this.box(x, y, w, h, `overflow:hidden;opacity:${(alpha === undefined ? 1 : alpha).toFixed(3)}`, "image", src);
       const css = `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${P.px(-u * sx)},${P.px(-v * sy)});width:${P.px(texW * sx)};height:${P.px(texH * sy)};image-rendering:pixelated${filter ? ";filter:" + filter : ""}`;
       if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
     }
-    // A texture whose corners (0,0), (1,0) and (0,1) land on the GUI points o, u, v, laid out
-    // `size` CSS pixels square (about its size on screen, so the pixels stay sharp).
-    // `filter` (a CSS filter) shades or tints it.
+    // A texture whose corners (0,0), (1,0) and (0,1) land on the GUI points o, u, v.
     texturedQuad(src, o, u, v, filter, size) {
-      // World faces use the same stencil-clipped boundary as model faces. This keeps a
-      // shared edge sharp without enlarging either face to cover an antialiasing seam.
-      if (o.length === 3) {
-        this.texturedQuadMap(src, o, u, v, [0, 0], [1, 0], [0, 1], [[0, 0], [1, 0], [1, 1], [0, 1]], filter, size);
-        return;
-      }
       const s = size || 16, k = P.view.cssPerGui / s, f = n => n.toFixed(5);
-      const n = this.style(this.take("image"), `position:absolute;left:0;top:0;width:${s}px;height:${s}px;transform-origin:0 0;` +
+      const n = this.style(this.take("image", src), `position:absolute;left:0;top:0;width:${s}px;height:${s}px;transform-origin:0 0;` +
         `transform:matrix(${f((u[0] - o[0]) * k)},${f((u[1] - o[1]) * k)},${f((v[0] - o[0]) * k)},${f((v[1] - o[1]) * k)},${P.num(o[0])},${P.num(o[1])})`);
-      if (!n.img) { n.img = document.createElement("img"); n.el.appendChild(n.img); }
-      if (n.src !== src) { n.img.src = src; n.src = src; }
-      const css = `position:absolute;left:0;top:0;width:${s}px;height:${s}px;image-rendering:pixelated`;
+      const css = `position:absolute;left:0;top:0;width:${s}px;height:${s}px;image-rendering:pixelated${filter ? ";filter:" + filter : ""}`;
       if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
-      const points = [o, u, o.map((p, i) => u[i] + v[i] - p), v];
-      n.face = { points, bounds: faceBounds(points) };
-      n.filter = filter || null;
     }
     // texturedQuad for any part of the texture: the GUI points o, u and v show the texture at
-    // fractions a, b and c ([x, y]; turned or flipped as they come), and only the polygon `clip`
-    // ([x, y] fractions) is drawn. With `tile` [x0,y0,x1,y1], those fractions are within that
-    // part of the image. Like sprite(), only the inner image moves when the frame changes;
-    // the face's transform and clip stay fixed instead of following a whole animation strip.
-    // Pixel-art faces use Gameface's depth-stencil clipping instead of antialiased clip paths.
-    // image-rendering only controls texture sampling, not the clip's antialiasing.
-    texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, blend, shade, glint, water) {
+    // fractions a, b and c ([x, y]), and only the polygon clip ([x, y] fractions) is drawn.
+    // Crop before filtering: the outer filter stays in screen space bounded to this face;
+    // its child owns the UV transform. Rectangle UVs use overflow clipping; other polygons use
+    // Gameface's stencil path (shape-rendering:optimizeSpeed).
+    texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, blend, shade, glint) {
       const p1 = b[0] - a[0], q1 = b[1] - a[1], p2 = c[0] - a[0], q2 = c[1] - a[1], det = p1 * q2 - p2 * q1;
+      if (!Number.isFinite(det) || Math.abs(det) < 1e-12 || !clip || clip.length < 3) return;
       const ux = u[0] - o[0], uy = u[1] - o[1], vx = v[0] - o[0], vy = v[1] - o[1];
-      // GUI pixels per unit across and down the texture, and where its corner lands.
       const jx = [(ux * q2 - vx * q1) / det, (uy * q2 - vy * q1) / det], jy = [(vx * p1 - ux * p2) / det, (vy * p1 - uy * p2) / det];
       const x = o[0] - jx[0] * a[0] - jy[0] * a[1], y = o[1] - jx[1] * a[0] - jy[1] * a[1];
       const s = size || 16, k = P.view.cssPerGui / s, f = n => n.toFixed(5), at = n => (n * s).toFixed(3) + "px";
-      // Bound the texture before native compositing. A portal samples a small region of a
-      // screen-sized image; its full transformed image must not become the filter surface.
-      const low = [0, 1].map(i => Math.min(...clip.map(p => p[i]))), high = [0, 1].map(i => Math.max(...clip.map(p => p[i])));
-      const left = low[0] * s, top = low[1] * s, width = (high[0] - low[0]) * s, height = (high[1] - low[1]) * s;
-      const n = this.style(this.take("image"), `position:absolute;left:0;top:0;width:${f(width)}px;height:${f(height)}px;overflow:hidden;transform-origin:0 0;` +
-        `transform:matrix(${f(jx[0] * k)},${f(jx[1] * k)},${f(jy[0] * k)},${f(jy[1] * k)},${P.num(x + jx[0] * low[0] + jy[0] * low[1])},${P.num(y + jx[1] * low[0] + jy[1] * low[1])});shape-rendering:optimizeSpeed;clip-path:polygon(${clip.map(p => at(p[0] - low[0]) + " " + at(p[1] - low[1])).join(",")})${blend && !filter ? ";mix-blend-mode:" + blend : ""}`);
-      if (!n.img) { n.img = document.createElement("img"); n.el.appendChild(n.img); }
-      if (n.src !== src) { n.img.src = src; n.src = src; }
+      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+      const low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+      for (const p of clip) {
+        const px = x + jx[0] * p[0] + jy[0] * p[1], py = y + jx[1] * p[0] + jy[1] * p[1];
+        if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+        minX = Math.min(minX, px); minY = Math.min(minY, py);
+        maxX = Math.max(maxX, px); maxY = Math.max(maxY, py);
+        low[0] = Math.min(low[0], p[0]); low[1] = Math.min(low[1], p[1]);
+        high[0] = Math.max(high[0], p[0]); high[1] = Math.max(high[1], p[1]);
+      }
+      if (low[0] === high[0] || low[1] === high[1]) return;
+      const pad = 1 / P.view.cssPerGui;
+      minX -= pad; minY -= pad;
+      const width = maxX + pad - minX, height = maxY + pad - minY;
+      const left = low[0] * s, top = low[1] * s, cw = (high[0] - low[0]) * s, ch = (high[1] - low[1]) * s;
+      const rectangle = clip.length === 4 && clip.every((p, i) => {
+        const q = clip[(i + 1) % clip.length];
+        return (p[0] === low[0] || p[0] === high[0]) && (p[1] === low[1] || p[1] === high[1])
+          && ((p[0] === q[0]) !== (p[1] === q[1]));
+      });
+      const n = this.style(this.take("image", src, true),
+        `position:absolute;left:${P.px(minX)};top:${P.px(minY)};width:${P.px(width)};height:${P.px(height)};overflow:hidden${filter ? ";filter:" + filter : ""}${blend ? ";mix-blend-mode:" + blend : ""}`);
+      const clipCss = `position:absolute;left:0;top:0;width:${f(cw)}px;height:${f(ch)}px;overflow:hidden;shape-rendering:optimizeSpeed;transform-origin:0 0;` +
+        `transform:matrix(${f(jx[0] * k)},${f(jx[1] * k)},${f(jy[0] * k)},${f(jy[1] * k)},${P.num(x + jx[0] * low[0] + jy[0] * low[1] - minX)},${P.num(y + jx[1] * low[0] + jy[1] * low[1] - minY)})` +
+        (rectangle ? "" : `;clip-path:polygon(${clip.map(p => at(p[0] - low[0]) + " " + at(p[1] - low[1])).join(",")})`);
+      if (n.clipCss !== clipCss) { n.clip.style.cssText = clipCss; n.clipCss = clipCss; }
       const w = tile ? s / (tile[2] - tile[0]) : s, h = tile ? s / (tile[3] - tile[1]) : s;
       const offset = tile ? `;transform-origin:0 0;transform:translate(${(-tile[0] * w).toFixed(3)}px,${(-tile[1] * h).toFixed(3)}px)` : "";
-      const css = `position:absolute;left:${f(-left)}px;top:${f(-top)}px;width:${w}px;height:${h}px;image-rendering:pixelated${offset}`;
-      if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
       if (glint) {
-        n.img.style.cssText = "display:none"; n.imgCss = "";
-        if (!n.glint) { n.glint = document.createElement("div"); n.glintImage = document.createElement("div"); n.glint.appendChild(n.glintImage); n.el.appendChild(n.glint); }
-        // RenderStateShard's translated, ten-degree texture matrix. Keep the base skin's
-        // alpha mask in its original coordinates while the glint moves underneath it.
+        if (n.imgCss !== "display:none") { n.img.style.cssText = "display:none"; n.imgCss = "display:none"; }
+        if (!n.glint) { n.glint = document.createElement("div"); n.glintImage = document.createElement("div"); n.glint.appendChild(n.glintImage); n.clip.appendChild(n.glint); }
         n.glint.style.cssText = `position:absolute;left:${f(-left)}px;top:${f(-top)}px;width:${s}px;height:${s}px;overflow:hidden;opacity:${0.5625 * (glint.alpha == null ? 1 : glint.alpha)};mask-image:url('${src}');mask-size:${w}px ${h}px;mask-position:${tile ? -tile[0] * w : 0}px ${tile ? -tile[1] * h : 0}px;mask-repeat:no-repeat`;
-        // Java's default glintSpeed is 0.5 and glintStrength is 0.75. RGB is squared
-        // before additive blending, so strength contributes its square as opacity.
-        const time = glint.time * 200, scale = glint.scale, offset = glint.offset || [0, 0];
+        const time = glint.time * 200, scale = glint.scale, off = glint.offset || [0, 0];
         const cs = Math.cos(Math.PI / 18), sn = Math.sin(Math.PI / 18), x0 = -sn * s, extent = (cs + sn) * s;
-        const tx = -(time % 110000) / 110000 + scale * (cs * offset[0] - sn * offset[1]);
-        const ty = (time % 30000) / 30000 + scale * (sn * offset[0] + cs * offset[1]);
-        // Keep the drawn rectangle close to the face's size; only background sampling
-        // scrolls. Scaling a whole repeated sheet would create a huge clipped surface.
+        const tx = -(time % 110000) / 110000 + scale * (cs * off[0] - sn * off[1]);
+        const ty = (time % 30000) / 30000 + scale * (sn * off[0] + cs * off[1]);
         n.glintImage.style.cssText = `position:absolute;left:0;top:0;width:${extent}px;height:${extent}px;transform-origin:0 0;transform:matrix(${cs},${-sn},${sn},${cs},${cs * x0},${-sn * x0});background-image:url('${glint.src}');background-size:${s / scale}px ${s / scale}px;background-position:${-x0 - tx * s / scale}px ${-ty * s / scale}px;background-repeat:repeat`;
+      } else {
+        const css = `position:absolute;left:${f(-left)}px;top:${f(-top)}px;width:${w}px;height:${h}px;image-rendering:pixelated${offset}`;
+        if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
       }
-      // A triangle's AO is linear in its texture coordinates. Masking the black gradient
-      // with the same image preserves holes in leaves and other cutout faces.
       if (shade) {
-        if (!n.shade) { n.shade = document.createElement("div"); n.el.appendChild(n.shade); }
+        if (!n.shade) { n.shade = document.createElement("div"); n.clip.appendChild(n.shade); }
         const dx = shade[1], dy = shade[2], lo = shade[0] + Math.min(0, dx) + Math.min(0, dy), hi = shade[0] + Math.max(0, dx) + Math.max(0, dy);
         const gradient = hi - lo < 1e-8 ? `background-color:rgba(0,0,0,${P.clamp(lo, 0, 1)})`
           : `background-image:linear-gradient(${Math.atan2(dx, -dy) * 180 / Math.PI}deg,rgba(0,0,0,0) ${-lo / (hi - lo) * 100}%,rgba(0,0,0,1) ${(1 - lo) / (hi - lo) * 100}%)`;
         n.shade.style.cssText = `position:absolute;left:${f(-left)}px;top:${f(-top)}px;width:${s}px;height:${s}px;${gradient};mask-image:url('${src}');mask-size:${w}px ${h}px;mask-position:${tile ? -tile[0] * w : 0}px ${tile ? -tile[1] * h : 0}px;mask-repeat:no-repeat`;
-      } else if (n.shade) n.shade.style.cssText = "display:none";
-      const plane = o.length === 3 ? facePlane([o, u, v]) : null;
-      const points = clip.map(p => {
-        const sx = x + jx[0] * p[0] + jy[0] * p[1], sy = y + jx[1] * p[0] + jy[1] * p[1];
-        return plane ? [sx, sy, plane[0] * sx + plane[1] * sy + plane[2]] : [sx, sy];
-      });
-      n.face = { points, bounds: faceBounds(points), plane, water: !!water, map: plane ? { o, u, v, a, b, c, size, tile, shade, glint, x, y, jx, jy } : null };
-      n.filter = filter || null;
-      n.blend = blend || null;
+      }
+      this.mappedFaces++;
+      if (filter) this.faceFilterPixels += width * height * P.view.cssPerGui * P.view.cssPerGui;
     }
-    // A line from GUI point a to b, `width` GUI pixels thick.
+    // A line from GUI point a to b, width GUI pixels thick.
     line(a, b, width, c) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-3) return;
@@ -661,7 +370,7 @@
       this.style(this.take("box"), `position:absolute;left:0;top:0;width:1px;height:1px;transform-origin:0 0;` +
         `transform:matrix(${f(ux * len * k)},${f(uy * len * k)},${f(-uy * width * k)},${f(ux * width * k)},${P.num(a[0] + uy * width / 2)},${P.num(a[1] - ux * width / 2)});background-color:${P.css(c)}`);
     }
-    // GuiGameElement.of(item) at scale `s` (16 * s GUI pixels), as Ore UI draws item icons.
+    // GuiGameElement.of(item) at scale s (16 * s GUI pixels), as Ore UI draws item icons.
     item(id, x, y, s, alpha) {
       const size = Math.round(16 * s * P.view.cssPerGui);
       this.sprite(P.itemIcon(id, size), 0, 0, 1, 1, 1, 1, x, y, 16 * s, 16 * s, alpha);

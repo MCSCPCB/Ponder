@@ -26,34 +26,63 @@
   }
 
   // Loads the other authors' plugins (their script calls P.addPlugin) before scenes are registered.
-  const loaded = new Set();
-  function loadScript(path) {
-    return new Promise((resolve, reject) => {
+  // Concurrent opens share the pending load; failures may be retried on the next open.
+  const loading = new Map();
+  function loadScript(a) {
+    const registered = () => P.plugins.some(plugin => (typeof plugin.getModId === "function" ? plugin.getModId() : plugin.modId) === a.modId);
+    if (registered()) return Promise.resolve();
+    if (loading.has(a.script)) return loading.get(a.script);
+    const pending = new Promise((resolve, reject) => {
       const el = document.createElement("script");
-      let failed = null;
-      const error = event => { if (decodeURI(event.filename || "").split("?")[0].endsWith("/hbui/" + path)) failed = event.error || new Error(event.message); };
-      const clean = () => { window.removeEventListener("error", error); el.parentNode.removeChild(el); };
+      let settled = false, failed = null;
+      const error = event => {
+        if (decodeURI(event.filename || "").split("?")[0].endsWith("/hbui/" + a.script)) {
+          failed = event.error || new Error(event.message);
+        }
+      };
+      const finish = err => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        window.removeEventListener("error", error);
+        if (err) {
+          if (el.parentNode) el.parentNode.removeChild(el);
+          P.error("addon failed", a.modId, a.script, err);
+          reject(err);
+        } else {
+          P.log("addon registered", a.modId, a.script);
+          resolve();
+        }
+      };
       window.addEventListener("error", error);
-      el.src = "/hbui/" + path;
-      el.onload = () => { clean(); if (failed) reject(failed); else { loaded.add(path); resolve(); } };
-      el.onerror = () => { clean(); reject(new Error("Plugin failed: " + path)); };
+      const timeout = setTimeout(() => finish(new Error("Plugin load timed out: " + a.script)), 15000);
+      el.src = "/hbui/" + a.script;
+      el.onload = () => finish(failed || (registered() ? null : new Error("Script did not register plugin " + a.modId)));
+      el.onerror = () => finish(new Error("Cannot load plugin script " + a.script));
+      P.log("load addon", a.modId, a.script);
       document.head.appendChild(el);
     });
+    loading.set(a.script, pending);
+    pending.then(() => loading.delete(a.script), () => loading.delete(a.script));
+    return pending;
   }
   function loadAddons(addons) {
-    return addons.filter(a => !loaded.has(a.script)).reduce((p, a) => p.then(() => loadScript(a.script)), Promise.resolve());
+    return addons.reduce((p, a) => p.then(() => loadScript(a)), Promise.resolve());
   }
   P.showScenes = function (item, tag) {
     if (!P.doScenesExistForId(item)) return false;
     try {
       P.screens.transitionTo(new P.PonderUI(item, tag)); return true;
-    } catch (error) { P.log("scene failed", error.message); return false; }
+    } catch (error) { P.error("scene failed", error); return false; }
   };
 
   P.bridge.onOpen = function (item, addons) {
     const form = P.bridge.form;
     return Promise.all([loadAddons(addons), P.loadBlockData(addons), P.loadEntityData(addons)]).then(() => {
+      if (P.bridge.form !== form) return;
       P.registerAll();
+      P.log("scene registry", "plugins=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","),
+        "items=" + P.indexedItems().length, "entities=" + Object.keys(P.entityData.entities).length);
       return P.loadStructures(P.structurePaths());
     }).then(() => {
       if (P.bridge.form !== form) return false; // the form closed, or another opened, while loading
@@ -61,7 +90,11 @@
       if (item === "ponder:index") screen = new P.PonderIndexScreen();
       else if (item === "ponder:tags") screen = new P.PonderTagIndexScreen();
       else if (P.doScenesExistForId(item)) screen = new P.PonderUI(item);
-      else { P.log("no scenes for", item); return false; }
+      else {
+        P.error("no scenes for", item, "requested addons=" + JSON.stringify(addons),
+          "registered plugins=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","));
+        return false;
+      }
       P.updateView();
       P.screens.reset();
       root.style.display = "";
