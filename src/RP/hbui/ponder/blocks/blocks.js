@@ -80,10 +80,13 @@
   // none of it.
   P.vanilla = { textures: {}, cubes: {}, liquids: {}, blockEntities: null, shapes: { blocks: {}, families: {}, rotations: {}, faces: {}, terrain: {} } };
   // A JSON file; a missing one reads as {}.
-  P.readJson = url => new Promise(resolve => {
+  P.readJson = url => new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("GET", url);
-    xhr.onload = () => resolve((xhr.status === 200 || xhr.status === 0) && xhr.responseText ? JSON.parse(xhr.responseText) : {});
+    xhr.onload = () => {
+      try { resolve((xhr.status === 200 || xhr.status === 0) && xhr.responseText ? JSON.parse(xhr.responseText) : {}); }
+      catch (error) { reject(new Error("Invalid JSON in " + url + ": " + error.message)); }
+    };
     xhr.onerror = () => resolve({});
     xhr.send();
   });

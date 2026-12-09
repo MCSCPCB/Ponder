@@ -27,9 +27,20 @@
     }
     const open = Math.max(entity.getOpenNess(pt), double ? pair.getOpenNess(pt) : 0), angle = -(1 - Math.pow(1 - open, 3)) * Math.PI / 2;
     const quads = [], width = double ? 30 : 14;
-    box(quads, m, [0, 0, 0], [0, 0, 0], [1, 0, 1], [width, 10, 14], [0, 19], material);
-    box(quads, m, [0, 9, 1], [angle, 0, 0], [1, 0, 0], [width, 5, 14], [0, 0], material);
-    box(quads, m, [0, 9, 1], [angle, 0, 0], [double ? 15 : 7, -2, 14], [2, 4, 1], [0, 0], material);
+    // Chest parts are authored Y-up. The shared Java cube layout is Y-down: swap
+    // the two horizontal atlas tiles so an open chest shows its dark interior.
+    const chestBox = (pos, rotation, origin, size, uv) => {
+      const [w, h, d] = size, [u, v] = uv;
+      const rects = {
+        up: [u + d, v + d, u + d + w, v], down: [u + d + w, v, u + d + 2 * w, v + d],
+        west: [u, v + d, u + d, v + d + h], north: [u + d, v + d, u + d + w, v + d + h],
+        east: [u + d + w, v + d, u + 2 * d + w, v + d + h], south: [u + 2 * d + w, v + d, u + 2 * d + 2 * w, v + d + h],
+      };
+      P.modelCube(quads, P.modelPart(m, ...pos, ...rotation), ...origin, ...size, uv, material, rects);
+    };
+    chestBox([0, 0, 0], [0, 0, 0], [1, 0, 1], [width, 10, 14], [0, 19]);
+    chestBox([0, 9, 1], [angle, 0, 0], [1, 0, 0], [width, 5, 14], [0, 0]);
+    chestBox([0, 9, 1], [angle, 0, 0], [double ? 15 : 7, -2, 14], [2, 4, 1], [0, 0]);
     if (!double) return quads;
     // The shared face clipping helper carries UVs with each cut.
     return clipHalf(quads, turn(M.id(), block), half ? 0 : 1, half ? 1 : -1);
@@ -94,12 +105,14 @@
   function book(out, m, time, open, flip1, flip2) {
     const a = (Math.sin(time * 0.02) * 0.1 + 1.25) * open, material = look(P.vanilla.blockEntities.book), x = Math.sin(a);
     const add = (pos, y, origin, size, uv) => box(out, m, pos, [0, y, 0], origin, size, uv, material);
-    add([0, 0, -1], Math.PI + a, [-6, -5, -0.005], [6, 10, 0.005], [0, 0]);
-    add([0, 0, 1], -a, [0, -5, -0.005], [6, 10, 0.005], [16, 0]);
-    add([0, 0, 0], Math.PI / 2, [-1, -5, 0], [2, 10, 0.005], [12, 0]);
+    // Covers and turning leaves are planes. Artificial thickness shifts their atlas
+    // rectangles across pixel boundaries and samples neighbouring cover/page texels.
+    add([0, 0, -1], Math.PI + a, [-6, -5, 0], [6, 10, 0], [0, 0]);
+    add([0, 0, 1], -a, [0, -5, 0], [6, 10, 0], [16, 0]);
+    add([0, 0, 0], Math.PI / 2, [-1, -5, 0], [2, 10, 0], [12, 0]);
     add([x, 0, 0], a, [0, -4, -0.99], [5, 8, 1], [0, 10]);
     add([x, 0, 0], -a, [0, -4, -0.01], [5, 8, 1], [12, 10]);
-    [flip1, flip2].forEach(f => add([x, 0, 0], a - a * 2 * f, [0, -4, 0], [5, 8, 0.005], [24, 10]));
+    [flip1, flip2].forEach(f => add([x, 0, 0], a - a * 2 * f, [0, -4, 0], [5, 8, 0], [24, 10]));
   }
   function signText(d, entity, m, light, model) {
     const boards = (model.quads || []).filter(q => Math.abs(q.n[1]) < 0.1).map(q => {
@@ -128,7 +141,7 @@
       });
     });
   }
-  function beam(d, m, time, size, sections, src, inner, outer, y, scale) {
+  function beamQuads(out, m, time, sections, src, inner, outer, y, scale) {
     time = (time % 40 + 40) % 40;
     const maxHeight = 2 * Math.max(P.view.width, P.view.height) / Math.max(1, Math.hypot(m[1], m[5]));
     sections.forEach(section => {
@@ -136,18 +149,26 @@
       if (h <= 0) return;
       for (let layer = 0; layer < 2; layer++) {
         const r = layer ? outer : inner, alpha = layer ? 32 / 255 : 1, rgb = section.color;
-        const filter = `coh-color-matrix(${rgb[0]},0,0,0,0,0,${rgb[1]},0,0,0,0,0,${rgb[2]},0,0,0,0,0,${alpha},0)`;
-        const t = M.rotY(M.translate(m, 0.5, 0, 0.5), layer ? 0 : time * 2.25 - 45);
+        const tex = { url: src }, look = { tex, dim: false, twoSided: true };
+        const t = M.rotY(M.translate(M.id(), 0.5, 0, 0.5), layer ? 0 : time * 2.25 - 45);
         const rate = scale * (layer ? 1 : 0.5 / r), low = -1 + ((-time * 0.2 - Math.floor(-time * 0.1)) % 1 + 1) % 1 + (start - y) * rate;
         const points = layer ? [[-r, -r], [r, -r], [r, r], [-r, r]] : [[0, r], [r, 0], [0, -r], [-r, 0]];
         for (let i = 0; i < 4; i++) {
-          const a = points[i], b = points[(i + 1) % 4], o = M.apply(t, a[0], start + h, a[1]), u = M.apply(t, b[0], start + h, b[1]), v = M.apply(t, a[0], start, a[1]);
+          const a = points[i], b = points[(i + 1) % 4];
           const top = low + h * rate;
-          P.repeatTexture(d, src, o, u, v, [0, top], [1, top], [0, low], [[0, top], [1, top], [1, low], [0, low]], filter, size);
+          P.blockQuad(out, t, [a[0], start + h, a[1]], [b[0], start + h, b[1]], [a[0], start, a[1]], [0, 0, 1, 1], look);
+          const quad = out[out.length - 1];
+          quad.image = { src, a: [0, top], b: [1, top], c: [0, low], clip: [[0, top], [1, top], [1, low], [0, low]] };
+          quad.passes = [{ tex, color: rgb, alpha, repeat: true }];
         }
       }
       y += section.height;
     });
+  }
+  function beam(d, m, time, size, sections, src, inner, outer, y, scale) {
+    const out = [];
+    beamQuads(out, m, time, sections, src, inner, outer, y, scale);
+    P.drawModelQuads(d, m, out, 1, size, null, null, time);
   }
   // rendertype_end_portal: screen-projected texture matrices, one sky and sixteen additive
   // layers. Orthographic projection makes each texture lookup affine over the face.
@@ -202,33 +223,24 @@
     }
     P.drawModelQuads(d, m, out, light, size, null, null, time);
   }
+  const SKULL_TEXTURES = {
+    skeleton_skull: ["pack://textures/entity/skulls/skeleton.png?filtering=point", 64, 32],
+    wither_skeleton_skull: ["pack://textures/entity/skulls/wither_skeleton.png?filtering=point", 64, 32],
+    zombie_head: ["pack://textures/entity/skulls/zombie.png?filtering=point", 64, 64],
+    creeper_head: ["pack://textures/entity/skulls/creeper.png?filtering=point", 64, 32],
+    player_head: ["pack://textures/entity/steve.png?filtering=point", 64, 64],
+  };
   function skull(d, entity, m, pt, light, size) {
-    entity.partialTick = pt;
-    const names = { skeleton_skull: "skeleton", wither_skeleton_skull: "wither", zombie_head: "zombie", creeper_head: "creeper", dragon_head: "dragon", piglin_head: "piglin", player_head: "steve" };
-    const kind = names[P.blockId(entity.getBlockState()).split(":").pop()], def = P.entityData.entities["minecraft:skull"];
-    if (!def) return false;
-    if (!entity.modelEntity) {
-      const mob = entity.modelEntity = new P.ClientEntity(entity.world, "minecraft:skull", 0, 0, 0);
-      mob.type = "ponder:skull/" + kind;
-      const definition = Object.assign({}, def, { textures: { default: def.textures[kind] }, geometry: { default: def.geometry[kind] } });
-      mob.definition = () => definition;
-      mob.boneVisible = name => kind !== "piglin" || /^(head|leftear|rightear|hat)$/.test(name);
-      mob.animator.animate = pose => {
-        const time = entity.getAnimation(entity.partialTick);
-        if (kind === "dragon" && pose.has("jaw")) pose.get("jaw").rot[0] = (Math.sin(time * Math.PI * 0.2) + 1) * 0.2 * 180 / Math.PI;
-        if (kind === "piglin") {
-          if (pose.has("leftear")) pose.get("leftear").rot[2] = -(Math.cos(time * Math.PI * 0.2 * 1.2) + 2.5) * 0.2 * 180 / Math.PI;
-          if (pose.has("rightear")) pose.get("rightear").rot[2] = (Math.cos(time * Math.PI * 0.2) + 2.5) * 0.2 * 180 / Math.PI;
-        }
-      };
-    }
-    const states = P.blockStates(entity.getBlockState()), wall = states.facing_direction >= 2, normal = { north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] }[direction(entity.getBlockState())];
+    const id = P.blockId(entity.getBlockState()).split(":").pop(), info = SKULL_TEXTURES[id];
+    if (!info) return false;
+    const states = P.blockStates(entity.getBlockState()), wall = states.facing_direction >= 2;
+    const normal = { north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] }[direction(entity.getBlockState())];
     let t = M.translate(M.id(), 0.5 - (wall ? normal[0] * 0.25 : 0), wall ? 0.25 : 0, 0.5 - (wall ? normal[2] * 0.25 : 0));
     t = M.rotY(t, wall ? -turns[direction(entity.getBlockState())] : -(entity.native.Rotation || 0));
-    if (kind === "dragon") t = M.scale(M.translate(t, 0, 0.374375, 0), 0.75, 0.75, 0.75);
-    t = M.translate(M.scale(t, 1 / 16, 1 / 16, 1 / 16), 0, -24, 0);
-    entity.modelEntity.animator.begin(pt);
-    P.clientEntityItems(entity.modelEntity, M.mul(m, t), t, pt, size / P.view.cssPerGui, light).forEach(it => it.draw(d));
+    t = M.scale(t, -1, -1, 1);
+    const quads = [], material = { tex: { url: info[0], w: info[1], h: info[2], frames: 1, alpha: 1 }, dim: true, solid: true };
+    P.modelCube(quads, P.modelPart(t, 0, 0, 0, 0, 0, 0), -4, -8, -4, 8, 8, 8, [0, 0], material);
+    P.drawModelQuads(d, m, quads, light, size, null, null, 0);
     return true;
   }
   function movingPiston(d, entity, m, pt, light, size, ticks) {
@@ -285,7 +297,7 @@
     if (entity instanceof P.ConduitBlockEntity) { conduit(d, entity, m, pt, light, size); return true; }
     if (entity instanceof P.SkullBlockEntity) return skull(d, entity, m, pt, light, size);
     if (entity instanceof P.EnchantmentTableBlockEntity) {
-      draw(model.quads.filter(q => bounds(q)[1][1] <= 0.750001));
+      out.push(...model.quads.filter(q => bounds(q)[1][1] <= 0.750001));
       const time = entity.time + pt, rot = P.lerp(pt, entity.rotO, entity.rot), flip = P.lerp(pt, entity.flipO, entity.flip);
       let t = M.translate(M.id(), 0.5, 0.75 + 0.1 + Math.sin(time * 0.1) * 0.01, 0.5);
       t = M.rotZ(M.rotY(t, -rot * 180 / Math.PI), 80);
@@ -293,8 +305,9 @@
       book(out, t, time, P.lerp(pt, entity.openO, entity.open), page(flip + 0.25), page(flip + 0.75)); draw(out); return true;
     }
     if (entity instanceof P.LecternBlockEntity) {
-      draw(model.quads.filter(q => !q.look.tex.url.includes("enchanting_table_book")));
-      if (entity.hasBook()) { book(out, M.rotZ(M.rotY(M.translate(M.id(), 0.5, 1.0625, 0.5), -turns[direction(block)]), 67.5), 0, 1.2, 0.1, 0.9); draw(out); }
+      out.push(...model.quads.filter(q => !q.look.tex.url.includes("enchanting_table_book")));
+      if (entity.hasBook()) book(out, M.rotZ(M.rotY(M.translate(M.id(), 0.5, 1.0625, 0.5), -turns[direction(block)]), 67.5), 0, 1.2, 0.1, 0.9);
+      draw(out);
       return true;
     }
     if (entity instanceof P.BellBlockEntity) {
@@ -305,12 +318,16 @@
       box(out, t, [0, 0, 0], [0, 0, 0], [-3, -6, -3], [6, 7, 6], [0, 0], material);
       box(out, t, [0, 0, 0], [0, 0, 0], [-4, -8, -4], [8, 2, 8], [0, 13], material); draw(out); return true;
     }
+    if (entity instanceof P.BeaconBlockEntity) {
+      out.push(...(visibleQuads || model.quads || []));
+      beamQuads(out, m, entity.world.gameTime + pt, entity.getBeamSections(), texture(P.vanilla.blockEntities.beam).url, 0.2, 0.25, 0, 1);
+      draw(out); return true;
+    }
     // These add a live layer to the static block model.
-    if (!(entity instanceof P.SignBlockEntity || entity instanceof P.CampfireBlockEntity || entity instanceof P.BeaconBlockEntity || entity instanceof P.SpawnerBlockEntity || entity instanceof P.VaultBlockEntity || entity instanceof P.BrushableBlockEntity)) return false;
+    if (!(entity instanceof P.SignBlockEntity || entity instanceof P.CampfireBlockEntity || entity instanceof P.SpawnerBlockEntity || entity instanceof P.VaultBlockEntity || entity instanceof P.BrushableBlockEntity)) return false;
     if (visibleQuads) draw(visibleQuads);
     else P.drawBlockCube(d, M.translate(m, 0.5, 0.5, 0.5), block, size / P.view.cssPerGui);
     if (entity instanceof P.SignBlockEntity) signText(d, entity, m, light, model);
-    if (entity instanceof P.BeaconBlockEntity) beam(d, m, entity.world.gameTime + pt, size, entity.getBeamSections(), texture(P.vanilla.blockEntities.beam).url, 0.2, 0.25, 0, 1);
     if (entity instanceof P.CampfireBlockEntity) entity.getItems().forEach(item => {
       let t = M.rotX(M.rotY(M.translate(m, 0.5, 0.44921875, 0.5), -turns[direction(block)] - (item.Slot || 0) * 90), 90);
       t = M.scale(M.translate(t, -0.3125, -0.3125, 0), 0.375, 0.375, 0.375);
@@ -376,17 +393,10 @@
   P.drawBlockEntityItem = function (d, m, stack, size, ticks) {
     const id = typeof stack === "string" ? stack : stack.id, foil = P.hasFoil(stack);
     if (id === "minecraft:shield") {
-      const table = P.entityData, entry = table.textures["textures/entity/shield"];
-      if (!entry) return false;
-      const quads = [], transform = P.modelPart(M.scale(M.id(), 1, -1, -1), 0, 0, 0, 0, 0, 0), material = { tex: P.textureOf(entry), dim: true, solid: true };
+      const tex = { url: "pack://textures/entity/shield.png?filtering=point", w: 64, h: 64, frames: 1, alpha: 1 };
+      const quads = [], transform = P.modelPart(M.scale(M.id(), 1, -1, -1), 0, 0, 0, 0, 0, 0), material = { tex, dim: true, solid: true };
       P.modelCube(quads, transform, -6, -11, -2, 12, 22, 1, [0, 0], material);
       P.modelCube(quads, transform, -1, -3, -1, 2, 6, 6, [26, 0], material);
-      const components = P.itemComponents(stack), patterns = components["minecraft:banner_patterns"] || [], base = components["minecraft:base_color"];
-      if (base || patterns.length) [{ pattern: "base", color: base || "white" }].concat(patterns.slice(0, 16)).forEach(p => {
-        const pattern = typeof p.pattern === "string" ? p.pattern : p.pattern && p.pattern.asset_id;
-        const texture = pattern && table.equipment.shield && table.equipment.shield[pattern.replace(/^minecraft:/, "")];
-        if (texture) P.modelCube(quads, transform, -6, -11, -2, 12, 22, 1, [0, 0], { tex: P.textureOf(texture), dim: true, solid: false, color: P.dyeColors[P.dyeNames.indexOf(p.color)] });
-      });
       P.drawModelQuads(d, m, quads, 1, size, null, null, ticks, foil); return true;
     }
     const block = P.blockEntityItem(stack);

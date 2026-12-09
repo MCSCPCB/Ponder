@@ -133,20 +133,24 @@
   }
   // Where (s, t) of a tile turned `turn` degrees clockwise lies in the tile as it is.
   const unturned = (turn, s, t) => (turn === 90 ? [t, 1 - s] : turn === 180 ? [1 - s, 1 - t] : turn === 270 ? [1 - t, s] : [s, t]);
+  const clippedImage = (q, image) => q.clip ? Object.assign({}, image, { clip: q.clip.map(p => [0, 1].map(k =>
+    image.a[k] + (image.b[k] - image.a[k]) * p[0] + (image.c[k] - image.a[k]) * p[1])) }) : image;
   // What a quad draws at `ticks`: its image, the image fractions its corners o, u and v show, and
   // the outline (fractions) it shows. A quad's tile fractions are its `region` [u0, v0, u1, v1],
   // or, for one that is not a rectangle of the tile (liquid_models.js), its `uvs`: one per
   // corner, in order round it from o through u to v. Animated faces keep their coordinates in
   // one frame; `tile` selects that frame inside the image without moving the face's clip.
   P.quadImage = function (q, ticks) {
+    // Posed entity faces retain an explicit UV basis for clipped/animated atlas regions.
+    if (q.image) return clippedImage(q, q.image);
     const look = q.look, tile = tileOf(look, ticks), animated = look.tex.frames > 1 && !look.window;
     const at = st => { const p = unturned(look.turn, st[0], st[1]); return animated ? p : [tile[0] + p[0] * (tile[2] - tile[0]), tile[1] + p[1] * (tile[3] - tile[1])]; };
     if (q.uvs) {
       const clip = q.uvs.map(at);
-      return { src: look.tex.url, a: clip[0], b: clip[1], c: clip[clip.length - 1], clip, tile: animated ? tile : null };
+      return clippedImage(q, { src: look.tex.url, a: clip[0], b: clip[1], c: clip[clip.length - 1], clip, tile: animated ? tile : null });
     }
     const r = q.region, a = at([r[0], r[1]]), b = at([r[2], r[1]]), c = at([r[0], r[3]]);
-    return { src: look.tex.url, a, b, c, clip: [a, b, [b[0] + c[0] - a[0], b[1] + c[1] - a[1]], c], tile: animated ? tile : null };
+    return clippedImage(q, { src: look.tex.url, a, b, c, clip: [a, b, [b[0] + c[0] - a[0], b[1] + c[1] - a[1]], c], tile: animated ? tile : null });
   };
   const SOLID = /^(opaque|double_sided)$/, TWO_SIDED = /^(double_sided|alpha_test)$/;
   const DIRECTION = [["west", "east"], ["down", "up"], ["north", "south"]];
@@ -166,6 +170,7 @@
     // Out of the face, as P.FACES' corners wind.
     const n = [dv[1] * du[2] - dv[2] * du[1], dv[2] * du[0] - dv[0] * du[2], dv[0] * du[1] - dv[1] * du[0]];
     const ln = Math.hypot(n[0], n[1], n[2]);
+    if (ln < 1e-12) return;
     n[0] /= ln; n[1] /= ln; n[2] /= ln;
     const ax = [1, 2].reduce((best, i) => (Math.abs(n[i]) > Math.abs(n[best]) ? i : best), 0);
     const direction = DIRECTION[ax][n[ax] > 0 ? 1 : 0], edge = n[ax] > 0 ? 1 : 0;
@@ -201,6 +206,12 @@
   P.blockQuad = quad;
   P.blockBox = box;
   P.blockPolygon = polygon;
+
+  // The model equivalent of hiding block faces inside opaque neighbours. Work in
+  // model space once per posed mesh, never against other objects or screen pixels.
+  // UVs remain attached to the original face; only its visible polygon changes.
+  const visibleModels = new WeakMap(), posedModels = new WeakMap(), facePlans = new WeakMap(), volumePlans = new WeakMap();
+
 
   // An add-on material's look: its texture from the index, and its render_method.
   function addonLook(index, material) {

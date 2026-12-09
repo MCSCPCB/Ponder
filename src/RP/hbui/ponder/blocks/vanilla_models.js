@@ -116,10 +116,15 @@
         const f = c.faces[face], tex = f.texture || null, p = facePath(name, face, tex, index), entry = p && P.vanilla.textures[p];
         if (!entry) return;
         let u0 = f.uv[0], v0 = f.uv[1], u1 = u0 + f.size[0], v1 = v0 + f.size[1];
+        // Glass needs its complete border. The core's texture has a white one-pixel
+        // perimeter outside the cyan artwork; keep that perimeter out of the model.
+        const beaconGlass = name === "beacon" && tex && tex.slot === "north";
+        if (beaconGlass) { u0 = v0 = 0; u1 = v1 = 1; }
+        else if (name === "beacon" && tex && tex.slot === "up") { u0 = v0 = 1 / 16; u1 = v1 = 15 / 16; }
         if (face === "up" || face === "down") { [u0, u1] = [u1, u0]; [v0, v1] = [v1, v0]; }
         P.blockBox(quads, t, lo, hi, face, [u0, v0, u1, v1], {
           tex: P.textureOf(entry), window: tex && tex.window, turn: (tex && tex.turn) || 0, crop: true,
-          tint: !!(tex && tex.tint), dim: true, solid: true, twoSided: false });
+          tint: !!(tex && tex.tint), dim: true, solid: !beaconGlass, twoSided: beaconGlass });
       });
     });
     const whole = !!only && isWhole(only) && (!angles || angles.every(a => a % 90 === 0));

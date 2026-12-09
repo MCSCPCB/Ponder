@@ -37,7 +37,7 @@
     Object.keys(CORNERS).forEach(f => {
       if (!r[f]) return;
       const [a, b, c, e] = r[f].map((n, i) => n / (i % 2 ? look.tex.h : look.tex.w));
-      P.blockPolygon(out, m, CORNERS[f].map(i => pts[i]), [[c, b], [a, b], [a, e], [c, e]], look, false);
+      P.blockPolygon(out, m, CORNERS[f].map(i => pts[i]), [[c, b], [a, b], [a, e], [c, e]], look, !!look.twoSided);
     });
   }
   // ModelPart.translateAndRotate with a part's pose (pixels, radians), then the pixels its cubes

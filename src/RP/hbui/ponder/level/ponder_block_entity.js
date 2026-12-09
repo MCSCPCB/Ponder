@@ -229,11 +229,7 @@
       super.tick(); this.spinO = this.spin;
       // SchematicLevel has no nearby players, so BaseSpawner remains inactive.
     }
-    getDisplayEntity() {
-      const type = this.getSpawnData().id || "minecraft:pig";
-      if (!this.displayEntity || this.displayEntity.type !== type) this.displayEntity = new P.ClientEntity(this.world, type, 0, 0, 0);
-      return this.displayEntity;
-    }
+    getDisplayEntity() { return null; }
     getSpawnData() { return this.data.SpawnData && this.data.SpawnData.entity || {}; }
   }
   class TrialSpawnerBlockEntity extends SpawnerBlockEntity {

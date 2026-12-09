@@ -220,8 +220,8 @@
     scenes.forEach(list => list.forEach(e => { if (typeof e.schematic === "string") paths.add(structurePath(e)); }));
     return Array.from(paths);
   };
-  // A plugin's structures live in its own pack: hbui/ponder_addons/<modId>/structures/<path>.mcstructure.
-  const structurePath = e => `ponder_addons/${e.namespace}/structures/${e.schematic}.mcstructure`;
+  // A plugin's structures live in hbui/ponder_addons/<modId>/structures/<path>.(mcstructure|nbt).
+  const structurePath = e => `ponder_addons/${e.namespace}/structures/${e.schematic}`;
 
   // PonderSceneRegistry.compile plus PonderUI.orderScenes. Scene order is registration order, except
   // where an entry's orderBefore/orderAfter says otherwise; a cycle throws, as Java's sort does.
@@ -472,18 +472,7 @@
         if (e instanceof type && area.has(Math.floor(e.x), Math.floor(e.y), Math.floor(e.z))) callback(e);
       }));
     }
-    // An entity of a type the game or an add-on defines (P.ClientEntity), at `location` facing
-    // `yRot` degrees (0 south, 90 west), set up by `setup(entity)` if given. Java's
-    // createEntity(world -> new Sheep(...)).
-    createClientEntity(type, location, yRot, setup) {
-      this.b.scene.entityTypes.push(type);
-      return this.createEntity(world => {
-        const e = new P.ClientEntity(world, type, location[0], location[1], location[2]);
-        e.yRot = e.yRotO = e.yHeadRot = e.yHeadRotO = yRot || 0;
-        if (setup) setup(e);
-        return e;
-      });
-    }
+
   }
   const at = pos => S.box(pos[0], pos[1], pos[2], pos[0], pos[1], pos[2]);
   const redraw = scene => scene.forEach(P.WorldSectionElement, e => e.queueRedraw());
@@ -509,8 +498,8 @@
     // A parrot at `location` in a ParrotPose (P.ParrotPose.FacePointOfInterestPose, ...),
     // fading in from above.
     createBirb(location, pose) {
-      this.b.scene.entityTypes.push("minecraft:parrot");
       const link = new P.ElementLink(P.ParrotElement), parrot = new P.ParrotElement(location, pose);
+      this.b.scene.prepare.push(() => parrot.prepare());
       this.b.addInstruction(new I.FadeIntoScene(10, "DOWN", parrot));
       this.b.addInstruction(scene => scene.linkElement(parrot, link));
       return link;
@@ -527,7 +516,6 @@
     // MinecartConstructor receives the level and spawn coordinates and may configure the cart.
     createCart(location, angle, factory) {
       const link = new P.ElementLink(P.MinecartElement), cart = new P.MinecartElement(location, angle, factory);
-      this.b.scene.entityTypes.push("minecraft:minecart", "minecraft:chest_minecart", "minecraft:hopper_minecart", "minecraft:tnt_minecart", "minecraft:command_block_minecart");
       this.b.scene.prepare.push(() => cart.prepare());
       this.b.addInstruction(new I.FadeIntoScene(10, "DOWN", cart));
       this.b.addInstruction(scene => scene.linkElement(cart, link));

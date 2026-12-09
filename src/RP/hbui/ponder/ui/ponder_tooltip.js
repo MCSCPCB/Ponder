@@ -179,18 +179,24 @@
     const lines = P.itemTooltipLines(stack);
     if (!lines.length) return;
     let border = null, progress = 0, tip = "";
+    let barLineIndex = -1;
     if (handler.enable && !previous && P.doScenesExistForId(item)) {
       handler.hover(item, mx, my);
       progress = Math.min(1, handler.progress.getValue(pt) * 8 / 7);
-      tip = P.input.mode === "touch" ? P.translate("ponder.ui.touch_ponder") : P.translate("ponder.ui.hold_to_ponder", P.input.mode === "gamepad" ? "Y / △" : P.keyLabel("ponder"));
-      if (handler.subject) lines.push([P.translate("ponder.ui.subject"), P.color(0x55ff55)]);
-      else lines.push([progress > 0 ? "|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|"))) : tip, P.color(0x555555)]);
-      if (progress > 0) {
+      tip = P.translate("ponder.ui.hold_to_ponder", P.keyLabel("ponder"));
+      const entry = handler.subject
+        ? [P.translate("ponder.ui.subject"), P.color(0x55ff55)]
+        : [progress > 0 ? "|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|"))) : tip, P.color(0x555555)];
+      barLineIndex = lines.length < 2 ? lines.length : 1;
+      lines.splice(barLineIndex, 0, entry);
+      if (progress > 0 && !handler.subject) {
         const c = progress < 0.5 ? P.mix(P.color(0x5000ff), P.color(0x5555ff), progress * 2) : P.mix(P.color(0x5555ff), P.color(0xffffff), (progress - 0.5) * 2);
         border = [c, c];
       }
     }
     const box = P.tooltip(d, mx, my, lines, 9999, border);
-    if (progress > 0 && !handler.subject) d.text("|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|") * progress)), box[0], box[1] + (box[4] - 1) * 10 + 2, P.color(0xaaaaaa), true);
+    if (progress > 0 && !handler.subject && barLineIndex >= 0) {
+      d.text("|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|") * progress)), box[0], box[1] + barLineIndex * 10 + (barLineIndex > 0 ? 2 : 0), P.color(0xaaaaaa), true);
+    }
   };
 })();

@@ -55,8 +55,6 @@
       P.breadcrumbArrow(d, x - 30, this.height - 51, 30, 20, 5, c[0], c[1]);
     }
     renderBackTrackCaption(d) {
-      const mode = P.input.mode, hint = mode === "gamepad" ? (this.identifyMode ? "controller_identify" : "controller") : mode === "touch" && this.identifyMode ? "touch_identify" : null;
-      if (hint) d.centeredText(P.translate("ponder.ui." + hint), this.width / 2, this.height - 8, P.C.TEXT_DARKER, true);
       const b = this.backTrack;
       if (!b || !b.hovered) return;
       const text = P.translate(P.screens.backStack[0] instanceof Screen ? "ponder.ui.think_back" : "ponder.ui.exit");

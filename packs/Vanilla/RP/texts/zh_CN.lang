@@ -1,33 +1,14 @@
-vanilla.ponder.tag.ponder_debug=思索默认示例
-vanilla.ponder.tag.ponder_debug.description=复刻自原版 Java Ponder 的默认思索演示案例（DebugScenes）
+vanilla.ponder.tag.rail_logistics=铁路运输
+vanilla.ponder.tag.rail_logistics.description=可用于在轨道间输送和转运物品的组件与方块
 
 vanilla.ponder.debug_coords.header=坐标空间
 vanilla.ponder.debug_coords.text_1=X 轴方向
 vanilla.ponder.debug_coords.text_2=Y 轴方向
 vanilla.ponder.debug_coords.text_3=Z 轴方向
 
-vanilla.ponder.debug_blocks.header=修改方块
-vanilla.ponder.debug_blocks.text_1=场景中的方块可以动态替换和破坏
-
-vanilla.ponder.debug_fluids.header=流体演示
-vanilla.ponder.debug_fluids.text_1=流体渲染测试。
-vanilla.ponder.debug_fluids.text_2=嗯？
-
-vanilla.ponder.debug_baseplate.header=超出底板 / configureBasePlate
-vanilla.ponder.debug_baseplate.text_1=底板范围外的方块不会影响整体缩放
-vanilla.ponder.debug_baseplate.text_2=configureBasePlate() 确保了这一点。
-
-vanilla.ponder.debug_particles.header=发射粒子
-vanilla.ponder.debug_particles.text_1=粒子来袭……
-
-vanilla.ponder.debug_controls.header=基础玩家交互
-
-vanilla.ponder.debug_birbs.header=鹦鹉
-vanilla.ponder.debug_birbs.text_1=鹦鹉越多越有趣
-vanilla.ponder.debug_birbs.text_2=注视点
-
-vanilla.ponder.debug_sections.header=独立区块
-vanilla.ponder.debug_sections.text_1=该区块已合并到底板主体中。
-vanilla.ponder.debug_sections.text_2=该区块独立渲染。
-vanilla.ponder.debug_sections.text_3=无痕替换方块
-vanilla.ponder.debug_sections.text_4=起飞！
+vanilla.ponder.minecart_unloading.header=使用漏斗卸载矿车
+vanilla.ponder.minecart_unloading.text_1=给动力铁轨通入红石信号，即可发车
+vanilla.ponder.minecart_unloading.text_2=矿车经过探测铁轨时，会向相邻方块输出红石信号……
+vanilla.ponder.minecart_unloading.text_3=……停在漏斗上方时，车厢内的物品会被提取到相连的容器中
+vanilla.ponder.minecart_unloading.text_4=放上一张唱片，旁边的鹦鹉似乎对这套装置也很满意
+vanilla.ponder.minecart_unloading.text_5=再次为动力铁轨充能，矿车便会沿原路返回

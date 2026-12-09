@@ -78,12 +78,15 @@
 
   P.bridge.onOpen = function (item, addons) {
     const form = P.bridge.form;
-    return Promise.all([loadAddons(addons), P.loadBlockData(addons), P.loadEntityData(addons)]).then(() => {
+    return Promise.all([loadAddons(addons), P.loadBlockData(addons)]).then(() => {
       if (P.bridge.form !== form) return;
       P.registerAll();
       P.log("scene registry", "plugins=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","),
-        "items=" + P.indexedItems().length, "entities=" + Object.keys(P.entityData.entities).length);
-      return P.loadStructures(P.structurePaths());
+        "items=" + P.indexedItems().length);
+      return P.loadStructures(P.structurePaths()).catch(() => {
+        // Each failure is already logged with its path. Compilation rejects a scene
+        // whose own structure is missing; the index and unrelated scenes still work.
+      });
     }).then(() => {
       if (P.bridge.form !== form) return false; // the form closed, or another opened, while loading
       let screen = null;
@@ -146,7 +149,7 @@
     const consumeTouch = e => { stop(e); suppressMouseUntil = Date.now() + 800; };
     // A short native trace distinguishes stale packs, missing events and failed hit tests.
     const traceTouch = (e, state) => {
-      if (touchLogCount >= 12) return;
+      if (!P.DEBUG || touchLogCount >= 12) return;
       touchLogCount++;
       P.log("input", e.type, state,
         "changed=" + (e.changedTouches ? e.changedTouches.length : "-"),

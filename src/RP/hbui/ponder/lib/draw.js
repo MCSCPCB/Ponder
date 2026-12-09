@@ -28,6 +28,12 @@
       clip = cut(cut(clip, p => at(p) + pad), p => (axis ? P.view.height : P.view.width) + pad - at(p));
     }
     if (clip.length < 3) return;
+    // CSS repeat addressing uses the same transformed, clipped face as blocks.
+    // A long beam is one face, instead of dozens of image nodes per texture tile.
+    if (!glint && d.repeatingQuadMap) {
+      d.repeatingQuadMap(src, o, u, v, a, b, c, clip, filter, size, blend);
+      return;
+    }
     const min = [0, 1].map(i => Math.floor(Math.min(...clip.map(p => p[i])))), max = [0, 1].map(i => Math.ceil(Math.max(...clip.map(p => p[i]))));
     for (let x = min[0]; x < max[0]; x++) for (let y = min[1]; y < max[1]; y++) {
       const points = cut(cut(cut(cut(clip, p => p[0] - x), p => x + 1 - p[0]), p => p[1] - y), p => y + 1 - p[1]);
@@ -221,6 +227,7 @@
       }
       if (n.shade) n.shade.style.cssText = "display:none";
       if (n.glint) n.glint.style.cssText = "display:none";
+      if (n.pattern) n.pattern.style.cssText = "display:none";
       n.order = this.used++;
       n.frame = this.frame;
       return n;
@@ -304,12 +311,31 @@
     // Crop before filtering: the outer filter stays in screen space bounded to this face;
     // its child owns the UV transform. Rectangle UVs use overflow clipping; other polygons use
     // Gameface's stencil path (shape-rendering:optimizeSpeed).
-    texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, blend, shade, glint) {
+    repeatingQuadMap(src, o, u, v, a, b, c, clip, filter, size, blend) {
+      this.texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, null, blend, null, null, null, false, true);
+    }
+    texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, blend, shade, glint, water, joinEdges, repeat) {
       const p1 = b[0] - a[0], q1 = b[1] - a[1], p2 = c[0] - a[0], q2 = c[1] - a[1], det = p1 * q2 - p2 * q1;
       if (!Number.isFinite(det) || Math.abs(det) < 1e-12 || !clip || clip.length < 3) return;
+      // The pool keeps the same image bound. When a posed face has not moved,
+      // reuse its CSS too; animations, UVs, materials and GUI scale are in the key.
+      // Store numbers, not caller-owned arrays which may be changed next frame.
+      const state = shade || glint || repeat ? null : [P.view.cssPerGui, size, filter, blend, joinEdges,
+        o[0], o[1], u[0], u[1], v[0], v[1], a[0], a[1], b[0], b[1], c[0], c[1], clip.length];
+      if (state) {
+        clip.forEach(p => state.push(p[0], p[1]));
+        if (tile) state.push(...tile);
+        const pool = this.pools.get("mapped:" + src), old = pool && pool.nodes[pool.used], cache = old && old.mapping;
+        if (cache && state.length === cache.state.length && state.every((value, i) => value === cache.state[i])) {
+          this.style(this.take("image", src, true), cache.css);
+          this.mappedFaces++;
+          this.faceFilterPixels += cache.filterPixels;
+          return;
+        }
+      }
       const ux = u[0] - o[0], uy = u[1] - o[1], vx = v[0] - o[0], vy = v[1] - o[1];
       const jx = [(ux * q2 - vx * q1) / det, (uy * q2 - vy * q1) / det], jy = [(vx * p1 - ux * p2) / det, (vy * p1 - uy * p2) / det];
-      const x = o[0] - jx[0] * a[0] - jy[0] * a[1], y = o[1] - jx[1] * a[0] - jy[1] * a[1];
+      let x = o[0] - jx[0] * a[0] - jy[0] * a[1], y = o[1] - jx[1] * a[0] - jy[1] * a[1];
       const s = size || 16, k = P.view.cssPerGui / s, f = n => n.toFixed(5), at = n => (n * s).toFixed(3) + "px";
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       const low = [Infinity, Infinity], high = [-Infinity, -Infinity];
@@ -322,24 +348,43 @@
         high[0] = Math.max(high[0], p[0]); high[1] = Math.max(high[1], p[1]);
       }
       if (low[0] === high[0] || low[1] === high[1]) return;
+      // Like opaque block overscan, overlap neighbouring opaque surfaces by a
+      // fraction of a CSS pixel. Enlarge the drawn fragment, keeping its UVs in
+      // the same atlas region; transparent layers must retain their exact edge.
+      if (joinEdges && !glint) {
+        const w = maxX - minX, h = maxY - minY;
+        const gx = Math.min(0.4 / P.view.cssPerGui, w * 0.1), gy = Math.min(0.4 / P.view.cssPerGui, h * 0.1);
+        const sx = w > 1e-10 ? 1 + 2 * gx / w : 1, sy = h > 1e-10 ? 1 + 2 * gy / h : 1;
+        const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        x = cx + (x - cx) * sx; y = cy + (y - cy) * sy;
+        jx[0] *= sx; jy[0] *= sx; jx[1] *= sy; jy[1] *= sy;
+        minX -= gx; maxX += gx; minY -= gy; maxY += gy;
+      }
       const pad = 1 / P.view.cssPerGui;
       minX -= pad; minY -= pad;
       const width = maxX + pad - minX, height = maxY + pad - minY;
       const left = low[0] * s, top = low[1] * s, cw = (high[0] - low[0]) * s, ch = (high[1] - low[1]) * s;
       const rectangle = clip.length === 4 && clip.every((p, i) => {
         const q = clip[(i + 1) % clip.length];
-        return (p[0] === low[0] || p[0] === high[0]) && (p[1] === low[1] || p[1] === high[1])
-          && ((p[0] === q[0]) !== (p[1] === q[1]));
+        return (Math.abs(p[0] - low[0]) < 1e-10 || Math.abs(p[0] - high[0]) < 1e-10)
+          && (Math.abs(p[1] - low[1]) < 1e-10 || Math.abs(p[1] - high[1]) < 1e-10)
+          && ((Math.abs(p[0] - q[0]) < 1e-10) !== (Math.abs(p[1] - q[1]) < 1e-10));
       });
-      const n = this.style(this.take("image", src, true),
-        `position:absolute;left:${P.px(minX)};top:${P.px(minY)};width:${P.px(width)};height:${P.px(height)};overflow:hidden${filter ? ";filter:" + filter : ""}${blend ? ";mix-blend-mode:" + blend : ""}`);
+      const css = `position:absolute;left:${P.px(minX)};top:${P.px(minY)};width:${P.px(width)};height:${P.px(height)};overflow:hidden${filter ? ";filter:" + filter : ""}${blend ? ";mix-blend-mode:" + blend : ""}`;
+      const n = this.style(this.take("image", src, true), css);
+      n.mapping = state ? { state, css, filterPixels: filter ? width * height * P.view.cssPerGui * P.view.cssPerGui : 0 } : null;
       const clipCss = `position:absolute;left:0;top:0;width:${f(cw)}px;height:${f(ch)}px;overflow:hidden;shape-rendering:optimizeSpeed;transform-origin:0 0;` +
         `transform:matrix(${f(jx[0] * k)},${f(jx[1] * k)},${f(jy[0] * k)},${f(jy[1] * k)},${P.num(x + jx[0] * low[0] + jy[0] * low[1] - minX)},${P.num(y + jx[1] * low[0] + jy[1] * low[1] - minY)})` +
         (rectangle ? "" : `;clip-path:polygon(${clip.map(p => at(p[0] - low[0]) + " " + at(p[1] - low[1])).join(",")})`);
       if (n.clipCss !== clipCss) { n.clip.style.cssText = clipCss; n.clipCss = clipCss; }
       const w = tile ? s / (tile[2] - tile[0]) : s, h = tile ? s / (tile[3] - tile[1]) : s;
       const offset = tile ? `;transform-origin:0 0;transform:translate(${(-tile[0] * w).toFixed(3)}px,${(-tile[1] * h).toFixed(3)}px)` : "";
-      if (glint) {
+      if (repeat) {
+        if (n.imgCss !== "display:none") { n.img.style.cssText = "display:none"; n.imgCss = "display:none"; }
+        if (!n.pattern) { n.pattern = document.createElement("div"); n.clip.appendChild(n.pattern); }
+        n.pattern.style.cssText = `position:absolute;left:0;top:0;width:${f(cw)}px;height:${f(ch)}px;image-rendering:pixelated;` +
+          `background-image:url('${src}');background-size:${s}px ${s}px;background-position:${f(-left)}px ${f(-top)}px;background-repeat:repeat`;
+      } else if (glint) {
         if (n.imgCss !== "display:none") { n.img.style.cssText = "display:none"; n.imgCss = "display:none"; }
         if (!n.glint) { n.glint = document.createElement("div"); n.glintImage = document.createElement("div"); n.glint.appendChild(n.glintImage); n.clip.appendChild(n.glint); }
         n.glint.style.cssText = `position:absolute;left:${f(-left)}px;top:${f(-top)}px;width:${s}px;height:${s}px;overflow:hidden;opacity:${0.5625 * (glint.alpha == null ? 1 : glint.alpha)};mask-image:url('${src}');mask-size:${w}px ${h}px;mask-position:${tile ? -tile[0] * w : 0}px ${tile ? -tile[1] * h : 0}px;mask-repeat:no-repeat`;

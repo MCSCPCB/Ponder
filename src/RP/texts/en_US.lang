@@ -1,8 +1,4 @@
 ponder.ui.hold_to_ponder=Hold [%1$s] to Ponder
-ponder.ui.touch_ponder=Touch and hold to Ponder
-ponder.ui.controller=Directions: select · A/×: confirm · B/○: back
-ponder.ui.controller_identify=Stick: identify · Directions: buttons · A/×: confirm · Y/△: Ponder
-ponder.ui.touch_identify=Touch a block · Hold to Ponder · Tap Identify to return
 ponder.ui.subject=Subject of this scene
 ponder.ui.pondering=Pondering about...
 ponder.ui.pondering_tag=Pondering about...

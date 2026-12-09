@@ -71,8 +71,10 @@
     return { bob, spin };
   };
 
-  // ItemStack: an item id and a count. Scenes may pass a bare id for a single item.
-  P.itemStack = (id, count) => ({ id, count: count == null ? 1 : count });
+  // ItemStack: an item id, count, and optional component map.
+  P.itemStack = (id, count, components) => components
+    ? { id, count: count == null ? 1 : count, components }
+    : { id, count: count == null ? 1 : count };
   P.itemComponents = function (stack) {
     if (typeof stack === "string") stack = { id: stack };
     const defaults = P.vanilla.itemData && P.vanilla.itemData.items[stack.id] || {};

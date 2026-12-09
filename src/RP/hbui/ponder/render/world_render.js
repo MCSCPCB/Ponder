@@ -93,11 +93,12 @@
 
   // The colour matrix a face is drawn with: its shade, its model's tint (redstone dust) and its
   // texture's (P.textureOf: plains' grass, foliage, water), with the texture's alpha.
-  const filterOf = (shade, tint, tex) => {
+  const filterOf = (shade, tint, tex, offset) => {
     const t = tex && tex.tint, a = tex ? tex.alpha : 1;
     const c = [0, 1, 2].map(i => (tint ? tint[i] : 1) * (t ? t[i] : 1) * shade);
-    if (c.every(v => v > 0.995) && a > 0.995) return null;
-    return `coh-color-matrix(${c[0].toFixed(3)}, 0, 0, 0, 0, 0, ${c[1].toFixed(3)}, 0, 0, 0, 0, 0, ${c[2].toFixed(3)}, 0, 0, 0, 0, 0, ${a.toFixed(3)}, 0)`;
+    if (!offset && c.every(v => v > 0.995) && a > 0.995) return null;
+    const o = offset ? offset.map(v => v.toFixed(3)) : [0, 0, 0];
+    return `coh-color-matrix(${c[0].toFixed(3)}, 0, 0, 0, ${o[0]}, 0, ${c[1].toFixed(3)}, 0, 0, ${o[1]}, 0, 0, ${c[2].toFixed(3)}, 0, ${o[2]}, 0, 0, 0, ${a.toFixed(3)}, 0)`;
   };
   // Faces meet at their actual shared edges. Extending each face beyond them exposes thin
   // strips of the adjoining faces when depth sorting, making the block look like stacked shells.
@@ -173,9 +174,9 @@
   }
 
   // A model's quads under matrix m (block space), far to near, each showing its texture's piece
-  // at `ticks` (P.quadImage) with the texture's tint, and an overlay's image under it untinted.
-  // Two-sided ones show from behind too; a look with `tint` takes the model's, one with
-  // `color` [r, g, b] its own (a bed's or banner's dye).
+  // at ticks (P.quadImage) with the texture's tint, and an overlay's image under it untinted.
+  // Two-sided ones show from behind too; a look with tint takes the model's, one with
+  // color [r, g, b] its own (a bed's or banner's dye).
   function drawQuads(d, m, quads, light, size, stage, tint, ticks, foil) {
     const list = [];
     const grow = 0.5 / Math.max(16, size / P.view.cssPerGui);
@@ -193,6 +194,15 @@
     list.sort((a, b) => a.depth - b.depth || a.i - b.i);
     list.forEach(it => {
       const img = P.quadImage(it.q, ticks), l = it.q.look, tex = l.tex, shade = it.q.shade * light;
+      if (it.q.passes) {
+        it.q.passes.forEach(pass => {
+          const filter = pass.filter !== undefined ? pass.filter : filterOf(1, pass.color, pass, pass.offset);
+          const args = [pass.tex.url, it.o, it.u, it.v, img.a, img.b, img.c, img.clip, filter, it.q.size || size];
+          if (pass.repeat) P.repeatTexture(d, ...args, pass.blend, pass.glint);
+          else d.texturedQuadMap(...args, img.tile, pass.blend, null, pass.glint);
+        });
+        return;
+      }
       if (tex.under) shadeImage(d, tex.under.url, it.o, it.u, it.v, img.a, img.b, img.c, img.clip, filterOf(shade, null, null), size, img.tile, it.q.ao);
       shadeImage(d, img.src, it.o, it.u, it.v, img.a, img.b, img.c, img.clip, filterOf(shade, l.color || (l.tint ? tint : null), tex), size, img.tile, it.q.ao, l.water);
       if (foil) d.texturedQuadMap(img.src, it.o, it.u, it.v, img.a, img.b, img.c, img.clip, null, size, img.tile, "additive", null,

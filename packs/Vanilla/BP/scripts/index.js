@@ -5,6 +5,6 @@ world.afterEvents.worldLoad.subscribe(() => {
   system.sendScriptEvent("ponder:register", JSON.stringify({
     modId: "vanilla",
     script: "ponder_addons/vanilla/plugin.js",
-    items: ["minecraft:spyglass"],
+    items: ["minecraft:spyglass", "minecraft:chest_minecart"],
   }));
 });
