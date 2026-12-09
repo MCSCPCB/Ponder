@@ -141,47 +141,88 @@
 
   const toGui = e => [e.clientX / P.view.cssPerGui, e.clientY / P.view.cssPerGui];
   function listen() {
-    let suppressMouseUntil = 0;
+    let suppressMouseUntil = 0, touchLogCount = 0;
     const stop = e => { e.preventDefault(); e.stopPropagation(); };
+    const consumeTouch = e => { stop(e); suppressMouseUntil = Date.now() + 800; };
+    // A short native trace distinguishes stale packs, missing events and failed hit tests.
+    const traceTouch = (e, state) => {
+      if (touchLogCount >= 12) return;
+      touchLogCount++;
+      P.log("input", e.type, state,
+        "changed=" + (e.changedTouches ? e.changedTouches.length : "-"),
+        "touches=" + (e.touches ? e.touches.length : "-"),
+        "gui=" + P.input.pointer.map(Math.round).join(","), "scale=" + P.view.cssPerGui);
+    };
+    // Gameface exposes touches but not changedTouches. Read native TouchLists by index.
+    const findTouch = (list, id) => {
+      if (!list) return null;
+      for (let i = 0; i < list.length; i++) {
+        const t = list[i];
+        if (t && (id === undefined || t.identifier === id)) return t;
+      }
+      return null;
+    };
+    const hasPosition = t => t && Number.isFinite(t.clientX) && Number.isFinite(t.clientY);
+    const moveTouch = (touch, t) => {
+      if (!hasPosition(t)) return;
+      const mouse = P.input.pointer = toGui(t);
+      if (Math.hypot(mouse[0] - touch.start[0], mouse[1] - touch.start[1]) > 6) {
+        touch.moved = true; P.ponderTooltip.reset();
+      }
+    };
     // Gameface sends no `click` to plain elements; presses are mousedown.
     root.addEventListener("mousedown", e => {
       e.stopPropagation();
-      if (Date.now() < suppressMouseUntil) return;
+      if (P.input.touch || Date.now() < suppressMouseUntil) return;
       const mouse = P.input.pointer = toGui(e);
       P.input.mode = "mouse";
       if (P.screens.current) P.screens.current.mouseClicked(mouse[0], mouse[1], e.button);
     });
-    root.addEventListener("mousemove", e => { if (Date.now() >= suppressMouseUntil) { P.input.mode = "mouse"; P.input.pointer = toGui(e); } });
+    root.addEventListener("mousemove", e => { if (!P.input.touch && Date.now() >= suppressMouseUntil) { P.input.mode = "mouse"; P.input.pointer = toGui(e); } });
     root.addEventListener("wheel", e => {
       e.stopPropagation();
       if (P.screens.current) P.screens.current.mouseScrolled(e.deltaY);
     });
     root.addEventListener("touchstart", e => {
-      stop(e); suppressMouseUntil = Date.now() + 800;
-      if (P.input.touch || !P.screens.current || !e.changedTouches.length) return;
-      const t = e.changedTouches[0], mouse = P.input.pointer = toGui(t), screen = P.screens.current;
+      const t = findTouch(e.changedTouches || e.touches), screen = P.screens.current;
+      if (!screen || !hasPosition(t)) { traceTouch(e, !screen ? "no-screen" : "no-position"); return; }
+      consumeTouch(e);
+      if (P.input.touch) { traceTouch(e, "already-active"); return; }
+      const mouse = P.input.pointer = toGui(t);
       P.input.mode = "touch";
       P.input.touch = { id: t.identifier, start: mouse, screen, widget: screen.widgets.find(w => w.isVisible() && w.isMouseOver(...mouse)), moved: false };
+      traceTouch(e, P.input.touch.widget ? "widget-down" : "scene-down");
       screen.mouse = mouse;
       if (screen.identifyMode) screen.updateIdentifiedItem(screen.activeScene());
     });
     root.addEventListener("touchmove", e => {
-      stop(e); suppressMouseUntil = Date.now() + 800;
       const touch = P.input.touch;
       if (!touch) return;
-      const t = Array.from(e.changedTouches).find(t => t.identifier === touch.id);
-      if (!t) return;
-      const mouse = P.input.pointer = toGui(t);
-      if (Math.hypot(mouse[0] - touch.start[0], mouse[1] - touch.start[1]) > 6) { touch.moved = true; P.ponderTooltip.reset(); }
+      const t = findTouch(e.changedTouches || e.touches, touch.id);
+      if (!hasPosition(t)) return;
+      consumeTouch(e);
+      moveTouch(touch, t);
     });
     const endTouch = (e, cancel) => {
-      stop(e); suppressMouseUntil = Date.now() + 800;
       const touch = P.input.touch;
-      if (!touch || !Array.from(e.changedTouches).some(t => t.identifier === touch.id)) return;
+      if (!touch) { traceTouch(e, "no-gesture"); return; }
+      // Native events can include the released contact in touches. Its presence on an
+      // end event must not be interpreted as "still down", or taps never reach buttons.
+      const ended = e.changedTouches || e.touches, t = findTouch(ended, touch.id);
+      if (ended && ended.length > 0 && !t) { traceTouch(e, "other-touch"); return; }
+      if (e.changedTouches && !t && !cancel) { traceTouch(e, "empty-change"); return; }
+      consumeTouch(e);
+      // An empty native list supplies no final position; use the last tracked one.
+      moveTouch(touch, t);
       P.input.touch = null;
-      if (cancel || touch.moved || touch.screen !== P.screens.current) return;
+      if (cancel || !ended || touch.moved || touch.screen !== P.screens.current) {
+        traceTouch(e, cancel ? "cancelled" : !ended ? "no-data" : touch.moved ? "drag" : "screen-changed");
+        return;
+      }
       const mouse = P.input.pointer;
-      if (!touch.widget || touch.widget.isMouseOver(...mouse)) touch.screen.mouseClicked(mouse[0], mouse[1], 0);
+      const hit = !touch.widget || touch.widget.isMouseOver(...mouse);
+      traceTouch(e, hit ? "tap" : "outside-widget");
+      if (hit) touch.screen.mouseClicked(mouse[0], mouse[1], 0);
     };
     root.addEventListener("touchend", e => endTouch(e, false));
     root.addEventListener("touchcancel", e => endTouch(e, true));
@@ -209,7 +250,7 @@
     listen();
     P.bridge.start();
     requestAnimationFrame(frame);
-    P.log("ponder ready");
+    P.log("ponder ready", "input=touch-v2");
   }
   if (document.body) start();
   else document.addEventListener("DOMContentLoaded", start);
