@@ -39,40 +39,84 @@
         glint && Object.assign({}, glint, { offset: [x, y] }));
     }
   };
-  // 定义默认字宽
-  P.FONT = '"Minecraft Seven v4", "Noto Sans", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR"';
+  // 定义原生字体尺寸
+  const FALLBACK_FONT = '"Noto Sans", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR"';
+  const nativeFonts = [
+    { family: '"Minecraft Seven Pixel Perfect"', size: 9, line: 9, top: -1, probeWidth: 11 },
+    { family: '"Minecraft Seven v4"', size: 8, line: 9, top: 0, probeWidth: 13 },
+    { family: '"Minecraft Seven v2"', size: 10, line: 9, top: -1, probeWidth: 11 },
+  ];
   const FONT_SIZE = 8, LINE_HEIGHT = 9;
+  const asciiWidths = [4,2,4,6,6,6,6,2,5,5,4,6,2,4,2,6,6,6,6,6,6,6,6,6,6,6,2,2,5,6,5,6,7,6,6,6,6,6,6,6,6,4,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,6,4,6,4,6,6,3,6,6,6,6,6,5,6,6,2,4,5,3,6,6,6,6,6,6,6,4,6,6,6,6,6,6,5,2,5,7];
+  const pixelChar = ch => ch >= " " && ch <= "~";
+  let font = null, fontLoading = null;
+  P.FONT = FALLBACK_FONT;
   P.LINE_HEIGHT = LINE_HEIGHT;
 
   // 缓存测量字宽
   const widths = new Map(), spans = new Map();
   let probe = null;
-  function measure(ch) {
-    let s = spans.get(ch);
+  function measure(ch, family, size) {
+    const key = family + ":" + ch;
+    let s = spans.get(key);
     if (!s) {
       if (!probe) {
         probe = document.createElement("div");
-        probe.style.cssText = `position:absolute;left:-10000px;top:0;width:10000px;visibility:hidden;font-family:${P.FONT};font-size:${FONT_SIZE * 10}px`;
+        probe.style.cssText = "position:absolute;left:-10000px;top:0;width:10000px;visibility:hidden";
         document.body.appendChild(probe);
       }
       s = document.createElement("span");
-      s.style.cssText = "position:absolute;left:0;top:0;white-space:pre";
+      s.style.cssText = `position:absolute;left:0;top:0;white-space:pre;font-family:${family};font-size:${size * 10}px`;
       s.textContent = ch;
       probe.appendChild(s);
-      spans.set(ch, s);
+      spans.set(key, s);
     }
     return s.getBoundingClientRect().width / 10;
   }
-  P.fontReady = function () {
-    return Math.abs(measure("A") - 6) < 0.5;
+  P.fontReady = () => font !== null;
+  // 等待原生字体参与排版
+  P.loadFonts = function () {
+    if (fontLoading) return fontLoading;
+    const detect = () => {
+      font = nativeFonts.find(f => Math.abs(measure("Ai ", f.family + ", monospace", f.size) - f.probeWidth) < 0.05) || null;
+      P.FONT = font ? font.family + ", " + FALLBACK_FONT : FALLBACK_FONT;
+      widths.clear();
+      return P.fontReady();
+    };
+    detect();
+    measure("中", FALLBACK_FONT, FONT_SIZE);
+    const fonts = document.fonts;
+    const hasLoader = fonts && typeof fonts.load === "function";
+    let loaded = !hasLoader;
+    if (hasLoader) Promise.resolve().then(() => Promise.all(
+      nativeFonts.map(f => fonts.load(`${f.size}px ${f.family}`, "Ai "))
+        .concat([fonts.load('8px "Noto Sans"'), fonts.load('8px "Noto Sans SC"', "中")])
+    )).catch(() => {}).then(() => { loaded = true; widths.clear(); });
+    fontLoading = new Promise(resolve => {
+      let attempts = 0;
+      const check = () => {
+        if ((detect() && loaded) || ++attempts >= 60) {
+          if (!font) { fontLoading = null; P.log("原生像素字体未加载，使用备用字体"); }
+          resolve();
+        } else setTimeout(check, 16);
+      };
+      Promise.resolve().then(check);
+    });
+    return fontLoading;
   };
   P.charWidth = function (ch) {
+    if (font && pixelChar(ch)) {
+      if (font.size !== 10 && "(){}".includes(ch)) return 4;
+      if (font.size === 8 && "%/\\".includes(ch)) return 5;
+      if (font.size === 8 && ch === ";") return 3;
+      return asciiWidths[ch.charCodeAt(0) - 32];
+    }
     let w = widths.get(ch);
     if (w !== undefined) return w;
-    w = measure(ch);
+    w = measure(ch, FALLBACK_FONT, FONT_SIZE);
     // 使用备用字宽
-    if (w > 0 && P.fontReady()) { widths.set(ch, w); return w; }
-    return ch === " " ? 4 : ch >= "⺀" ? 9 : 6;
+    if (w > 0) { widths.set(ch, w); return w; }
+    return ch === " " ? 4 : ch >= "⺀" ? 8 : 6;
   };
   P.textWidth = function (text) {
     let w = 0;
@@ -139,6 +183,30 @@
   const textStyle = (style, size) => !style ? "" : (style.bold ? `;letter-spacing:${size}px;text-shadow:${size}px 0 currentColor` : "") +
     (style.italic ? ";font-style:italic" : "") + (style.underlined || style.strikethrough ? ";text-decoration:" + [style.underlined && "underline", style.strikethrough && "line-through"].filter(Boolean).join(" ") : "");
   const displayText = (text, style) => style && style.obfuscated ? Array.from(text).map((ch, i) => P.charWidth(ch) === 6 && ch !== " " ? "ABCDEFGH"[(i + P.ticks) % 8] : ch).join("") : text;
+  // 按字体复用文字段落
+  function writeText(n, text, scale, style, dx = 0, dy = 0) {
+    const key = scale + ":" + P.FONT + ":" + dx + ":" + dy + ":" + textStyle(style, scale);
+    if (n.text === text && n.fontStyle === key) return;
+    const runs = String(text).match(/[\x21-\x7e]+| +|[^\x20-\x7e\n]+|\n/g) || [];
+    const nodes = n.textNodes || (n.textNodes = []);
+    let x = 0, y = 0, used = 0;
+    runs.forEach(run => {
+      if (run === "\n") { x = 0; y += FONT_SIZE; return; }
+      const width = P.textWidth(run) + (style && style.bold ? Array.from(run).length : 0);
+      if (run[0] === " ") { x += width; return; }
+      let el = nodes[used++];
+      if (!el) { el = document.createElement("span"); n.el.appendChild(el); nodes.push(el); }
+      const pixel = font && pixelChar(run[0]);
+      const size = pixel ? font.size : FONT_SIZE, line = pixel ? font.line : FONT_SIZE;
+      el.style.cssText = `position:absolute;left:${(dx + x) * scale}px;top:${(dy + y + (pixel ? font.top : 0)) * scale}px;` +
+        `font-family:${pixel ? P.FONT : FALLBACK_FONT};font-size:${size * scale}px;line-height:${line * scale}px;` +
+        `white-space:pre` + textStyle(style, scale);
+      el.textContent = run;
+      x += width;
+    });
+    for (let i = used; i < nodes.length; i++) nodes[i].style.cssText = "display:none";
+    n.text = text; n.fontStyle = key;
+  }
   // 预加载场景纹理
   const preloadImages = new Map();
   P.preloadTexture = function (url) {
@@ -248,9 +316,8 @@
       if (c[3] <= 0 || str === "") return;
       const s = scale || 1;
       if (shadow) this.text(str, x + s, y + s, [c[0] >> 2, c[1] >> 2, c[2] >> 2, c[3]], false, s, style);
-      const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform:translate(${P.px(x)},${P.px(y)});white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE * s)};line-height:${P.px(FONT_SIZE * s)};color:${P.css(c)}` + textStyle(style, s * P.view.cssPerGui));
-      str = displayText(str, style);
-      if (n.text !== str) { n.el.textContent = str; n.text = str; }
+      const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform:translate(${P.px(x)},${P.px(y)});white-space:pre;font-size:0;line-height:0;color:${P.css(c)}`);
+      writeText(n, displayText(str, style), s * P.view.cssPerGui, style);
     }
     centeredText(str, x, y, c, shadow) { this.text(str, x - P.textWidth(str) / 2, y, c, shadow); }
     // 投影告示牌文字
@@ -261,21 +328,20 @@
       const jx = [u[0] - o[0], u[1] - o[1]], jy = [v[0] - o[0], v[1] - o[1]], k = P.view.cssPerGui;
       const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;` +
         `transform:matrix(${jx[0] * k / width},${jx[1] * k / width},${jy[0] * k / 8},${jy[1] * k / 8},${P.num(o[0])},${P.num(o[1])});` +
-        `width:${width}px;height:8px;white-space:pre;font-family:${P.FONT};font-size:8px;line-height:8px;color:${P.css(color)};shape-rendering:optimizeSpeed;clip-path:polygon(${clip.map(p => (p[0] * width) + "px " + (p[1] * 8) + "px").join(",")})` + textStyle(style, 1));
-      const shown = displayText(str, style);
-      if (n.text !== shown) { n.el.textContent = shown; n.text = shown; }
+        `width:${width}px;height:8px;white-space:pre;font-size:0;line-height:0;color:${P.css(color)};shape-rendering:optimizeSpeed;clip-path:polygon(${clip.map(p => (p[0] * width) + "px " + (p[1] * 8) + "px").join(",")})`);
+      writeText(n, displayText(str, style), 1, style);
     }
     // 缩放滚动标题
     flippedText(str, x, y, c, sy, pivotY) {
       if (c[3] <= 0 || str === "" || Math.abs(sy) < 1e-3) return;
-      const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;transform:matrix(1,0,0,${sy.toFixed(4)},${P.num(x)},${P.num(pivotY + (y - pivotY) * sy)});white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE)};line-height:${P.px(FONT_SIZE)};color:${P.css(c)}`);
-      if (n.text !== str) { n.el.textContent = str; n.text = str; }
+      const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;transform:matrix(1,0,0,${sy.toFixed(4)},${P.num(x)},${P.num(pivotY + (y - pivotY) * sy)});white-space:pre;font-size:0;line-height:0;color:${P.css(c)}`);
+      writeText(n, str, P.view.cssPerGui);
     }
     // 裁剪偏移文字
     clippedText(str, x, y, clipW, h, dx, dy, c) {
       if (clipW <= 0 || c[3] <= 0) return;
-      const n = this.box(x, y, clipW, h, `overflow:hidden;white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE)};line-height:${P.px(FONT_SIZE)};color:${P.css(c)};padding-left:${P.px(dx)};padding-top:${P.px(dy)};box-sizing:border-box`, "text");
-      if (n.text !== str) { n.el.textContent = str; n.text = str; }
+      const n = this.box(x, y, clipW, h, `overflow:hidden;white-space:pre;font-size:0;line-height:0;color:${P.css(c)};box-sizing:border-box`, "text");
+      writeText(n, str, P.view.cssPerGui, null, dx, dy);
     }
     // 绘制纹理区域
     sprite(src, u, v, uw, vh, texW, texH, x, y, w, h, alpha, filter) {

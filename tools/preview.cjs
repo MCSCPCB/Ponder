@@ -26,8 +26,11 @@ const fontFace = (family, pattern) => {
   const file = fontFiles.find(f => pattern.test(f));
   return file ? `@font-face{font-family:"${family}";src:url("/__fonts/${file}")}` : "";
 };
-const fontCSS = fontFace("Minecraft Seven v2", /^Minecraft-Seven-[a-f0-9]+\.otf$/i) +
-  fontFace("Noto Sans", /^NotoSansMerged-Regular-/) + fontFace("Noto Sans SC", /^NotoSansSC-Regular-/);
+const fontCSS = fontFace("Minecraft Seven Pixel Perfect", /^Minecraft-Seven-Pixel-Perfect-[a-f0-9]+\.otf$/i) +
+  fontFace("Minecraft Seven v4", /^Minecraft-Seven-v4-/) +
+  fontFace("Minecraft Seven v2", /^Minecraft-Seven-[a-f0-9]+\.otf$/i) +
+  fontFace("Noto Sans", /^NotoSansMerged-Regular-/) +
+  ["SC", "TC", "JP", "KR"].map(lang => fontFace("Noto Sans " + lang, new RegExp("^NotoSans" + lang + "-Regular-"))).join("");
 const html = fs.readFileSync(path.join(repo, "src/RP/hbui/gameplay.html"), "utf8");
 const scripts = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map(m => m[1]).filter(p => p.startsWith("/hbui/ponder/"));
 const language = lang => {
@@ -250,7 +253,6 @@ async function browserPreview() {
     },
     play(value = true) { playing = value; last = performance.now(); accumulator = 0; },
   };
-  await Promise.all([document.fonts.load('8px "Noto Sans"'), document.fonts.load('8px "Noto Sans SC"')]);
   await api.open(params.get("item") || "minecraft:chest_minecart");
   api.capture({ tick: Number(params.get("tick") || 60) });
   const controls = document.createElement("aside");

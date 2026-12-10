@@ -81,7 +81,7 @@
     const form = P.bridge.form, request = ++openRequest;
     sceneRequest++;
     const isCurrent = () => request === openRequest && P.bridge.form === form;
-    return Promise.all([loadAddons(addons), P.loadBlockData(addons)]).then(() => {
+    return Promise.all([loadAddons(addons), P.loadBlockData(addons), P.loadFonts()]).then(() => {
       if (!isCurrent()) return;
       P.registerAll();
       P.log("场景已注册", "插件=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","),

@@ -6,6 +6,7 @@
 
 - Ponder / Create / Catnip：界面、场景 API、动画与交互的实现参照，以及标志和控件图片。
 - Minecraft Java Edition 与 Bedrock Edition / Mojang Studios：模型、纹理、场景行为和原生界面接口的实现参照。
+- 字体直接调用游戏已提供的 Minecraft Seven 和 Noto 系列，项目不分发字体文件；英文尺寸与字宽依据原生字体度量校准。
 - EvilSlimeLabs / Scaffold：原版方块形状查找数据。
 - PrismarineJS / minecraft-data 与 GeyserMC / mappings：物品数据和 Java 至基岩版方块状态映射。
 - RFC 1951 / RFC 1952：DEFLATE 与 gzip 格式参照。

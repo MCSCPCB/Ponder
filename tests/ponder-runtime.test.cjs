@@ -31,7 +31,7 @@ function loadLang(language = "zh_CN") {
   return map;
 }
 
-function createRuntime(language = "zh_CN") {
+function createRuntime(language = "zh_CN", nativeFont = "Minecraft Seven Pixel Perfect") {
   const errors = [];
   const cssIssues = [];
   const referencedAssets = new Set();
@@ -101,6 +101,9 @@ function createRuntime(language = "zh_CN") {
     getBoundingClientRect() {
       if (this.tagName === "SPAN") {
         const ch = this._textContent;
+        if (ch === "Ai ") return {
+          left: 0, top: 0, width: this.style.cssText.includes('"' + nativeFont + '"') ? (nativeFont.endsWith("v4") ? 130 : 110) : 165, height: 90,
+        };
         return { left: 0, top: 0, width: ch === " " ? 40 : ch >= "\u2e80" ? 90 : 60, height: 80 };
       }
       return { left: 0, top: 0, width: 100, height: 20 };
@@ -435,7 +438,7 @@ test("mixed English and Chinese text wraps intact; Ponder tooltip follows mouse,
   const mixedText = "Minecart 矿车";
   assert.equal(P.charWidth("矿"), 9);
   assert.equal(Array.from(P.splitLines(mixedText, P.textWidth("Minecart "))).join("|"), "Minecart|矿车");
-  assert.deepEqual(Array.from(P.cutText(mixedText, 60)), ["Minecart ", "矿车"]);
+  assert.deepEqual(Array.from(P.cutText(mixedText, P.textWidth("Minecart ") + P.charWidth("矿") - 0.5)), ["Minecart ", "矿车"]);
   const mixedRuns = P.componentRuns([{ text: "Minecart " }, { text: "矿车", color: "red" }]);
   const wrappedRuns = P.splitStyledLines(mixedRuns, P.textWidth("Minecart "));
   assert.equal(Array.from(wrappedRuns, line => Array.from(line, run => run.text).join("")).join("").replace(/\s/g, ""), "Minecart矿车");
@@ -478,6 +481,38 @@ test("mixed English and Chinese text wraps intact; Ponder tooltip follows mouse,
   assert.ok(P.screens.current instanceof P.PonderUI);
   assert.equal(P.screens.current.item, "minecraft:spyglass");
   assert.equal(P.screens.backStack[0], ui);
+});
+
+test("新旧原生字体校准字宽、空格和中英文混排并复用节点", async () => {
+  for (const family of ["Minecraft Seven Pixel Perfect", "Minecraft Seven v4", "Minecraft Seven v2"]) {
+    const { P, bodyEl, openForm, errors } = createRuntime("zh_CN", family);
+    await openForm("ponder:tags");
+    assert.ok(P.FONT.startsWith('"' + family + '"'));
+    assert.equal(P.fontReady(), true);
+    assert.equal(P.charWidth("i"), 2);
+    assert.equal(P.charWidth("W"), 6);
+    assert.equal(P.charWidth(" "), 4);
+    assert.equal(P.charWidth("("), family.endsWith("v2") ? 5 : 4);
+    assert.equal(P.charWidth(";"), family.endsWith("v4") ? 3 : 2);
+    const d = new P.DrawList(bodyEl);
+    P.view.cssPerGui = 1;
+    const draw = () => {
+      d.begin();
+      d.text("i W中文", 0, 0, [255, 255, 255, 255], false);
+      d.clippedText("i W中文", 0, 0, 60, 9, 2, 1, [255, 255, 255, 255]);
+      d.end();
+    };
+    draw();
+    const parts = d.nodes[0].textNodes, same = parts.slice();
+    assert.deepEqual(Array.from(parts, el => el.textContent), ["i", "W", "中文"]);
+    assert.ok(parts[1].style.cssText.includes("left:6px"));
+    assert.ok(parts[2].style.cssText.includes("left:12px"));
+    assert.ok(parts[2].style.cssText.includes("font-size:8px"));
+    assert.ok(d.nodes[1].textNodes[0].style.cssText.includes("left:2px"));
+    draw();
+    assert.deepEqual(parts, same);
+    assert.deepEqual(errors, []);
+  }
 });
 
 test("Unloading Minecarts with Hoppers scene plays smoothly end-to-end with low JS frame cost and zero errors", async () => {
