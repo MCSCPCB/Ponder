@@ -1,4 +1,4 @@
-// The built-in plugin, Java's BasePonderPlugin: Ponder's shared text.
+// 注册共用文本
 (function () {
   const P = window.Ponder;
 

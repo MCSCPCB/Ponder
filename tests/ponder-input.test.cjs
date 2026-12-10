@@ -1,4 +1,4 @@
-// Run with: node --test tests/ponder-input.test.cjs
+
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,7 +10,7 @@ const sources = ["lib/client.js", "main.js"].map(file => ({
   file, code: fs.readFileSync(path.join(sourceRoot, file), "utf8"),
 }));
 const point = (identifier = 0, clientX = 40, clientY = 60) => ({ identifier, clientX, clientY });
-// Native TouchLists are array-like; they need not be iterable or have Array methods.
+// 构造原生触点列表
 const list = (...points) => Object.assign({ length: points.length }, points);
 
 function eventTarget() {

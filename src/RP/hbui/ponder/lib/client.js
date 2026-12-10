@@ -1,13 +1,13 @@
-// CClient preferences and Ponder's fixed keyboard shortcuts.
+// 管理设置和输入状态
 (function () {
   const P = window.Ponder;
   const keys = { identify: "KeyQ", left: "KeyA", close: "KeyE", right: "KeyD", replay: "KeyS", ponder: "KeyW" };
   let saved = {};
-  try { saved = JSON.parse(window.localStorage.getItem("ponder.client") || "{}"); } catch (e) { /* storage is unavailable */ }
+  try { saved = JSON.parse(window.localStorage.getItem("ponder.client") || "{}"); } catch (e) { /* 保留默认设置 */ }
   P.settings = { comfyReading: !!saved.comfyReading };
   P.saveSettings = function () {
     try { window.localStorage.setItem("ponder.client", JSON.stringify(P.settings)); return true; }
-    catch (e) { P.log("Client settings could not be saved"); return false; }
+    catch (e) { P.log("客户端设置保存失败"); return false; }
   };
   const input = P.input = { held: new Set(), mode: "mouse", pointer: [-1000, -1000], buttons: new Set(), axes: [0, 0, 0, 0], touch: null };
   P.keyCode = code => code >= 65 && code <= 90 ? "Key" + String.fromCharCode(code) : code >= 48 && code <= 57 ? "Digit" + String.fromCharCode(code) : ({ 32: "Space", 13: "Enter", 27: "Escape", 8: "Backspace", 9: "Tab", 37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown" })[code] || "";
@@ -35,7 +35,7 @@
     }
     return this.pointer;
   };
-  // Vanilla's engine buttons: A/B/X/Y, d-pad, sticks, shoulders, back and start.
+  // 映射手柄操作
   input.gamepad = function (event, args) {
     const screen = P.screens.current;
     if (!screen) return;

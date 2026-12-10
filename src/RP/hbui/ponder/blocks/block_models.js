@@ -1,14 +1,10 @@
-// Blocks of other packs. tools/adapter writes ponder_blocks.json into an add-on's
-// hbui/ponder_addons/<folder>/: each block's minecraft:geometry, material_instances and
-// transformation with its permutations, and the geometries and textures they use. A block
-// becomes quads in its cell (corners o, u, v in block space, wound as P.FACES), which
-// world_render draws far to near with the rest.
+// 解析扩展方块模型
 (function () {
   const P = window.Ponder, M = P.Mat;
-  const blocks = new Map(); // id -> { entry, index }
-  const loaded = new Set(); // folders read
+  const blocks = new Map(); // 保存方块索引
+  const loaded = new Set(); // 记录已加载目录
 
-  // The ponder_blocks.json beside each add-on's plugin script. A pack without one reads as empty.
+  // 加载插件方块索引
   P.loadAddonBlocks = function (addons) {
     const folders = [];
     addons.forEach(a => {
@@ -22,8 +18,7 @@
     })));
   };
 
-  // The Molang that permutation conditions and bone visibility use: query.block_state('name'),
-  // numbers, strings, true and false, == != < <= > >=, && || ! and brackets. Anything else is 0.
+  // 计算基础 Molang 表达式
   const TOKEN = /\d+(?:\.\d+)?|'[^']*'|"[^"]*"|[A-Za-z_][\w.]*|==|!=|<=|>=|&&|\|\||[()!<>,]/g;
   const truthy = v => v !== 0 && v !== false && v !== "" && v != null;
   const number = v => (typeof v === "boolean" ? (v ? 1 : 0) : v);
@@ -63,8 +58,7 @@
 
   P.addonBlockStates = id => blocks.has(id) ? blocks.get(id).entry.states : null;
 
-  // The block's states (each unset one at its default, the first value) and its look: the
-  // block's components with those of every permutation whose condition holds over them.
+  // 补全状态并应用组件覆盖
   function lookOf(entry, given) {
     const states = {};
     Object.keys(entry.states).forEach(s => { states[s] = entry.states[s][0]; });
@@ -74,8 +68,7 @@
     return { states, look };
   }
 
-  // minecraft:transformation about the cell's centre: translation, then rotation about the
-  // centre plus rotation_pivot, then scale about the centre plus scale_pivot.
+  // 组合方块变换
   function transformOf(t) {
     let m = M.translate(M.id(), 0.5, 0.5, 0.5);
     if (!t) return M.translate(m, -0.5, -0.5, -0.5);
@@ -88,23 +81,17 @@
     m = M.scale(m, s[0], s[1], s[2]);
     return M.translate(m, -0.5 - sp[0], -0.5 - sp[1], -0.5 - sp[2]);
   }
-  // Whether the transformation leaves a full block filling its cell.
+  // 判断方块是否填满格子
   const fillsCell = t => !t || ((t.rotation || [0, 0, 0]).every(a => a % 90 === 0)
     && (t.translation || [0, 0, 0]).every(v => v === 0) && (t.scale || [1, 1, 1]).every(v => v === 1));
 
-  // The material a face uses: its geometry's material_instance name, else its direction, else
-  // "*". A material given as a string is another instance's name.
+  // 解析面材质
   function materialFor(materials, name, direction) {
     let m = (name && materials[name]) || materials[direction] || materials["*"];
     if (typeof m === "string") m = materials[m];
     return m || null;
   }
-  // A texture's image and what is known of it: its size; for an animation (a strip of square
-  // frames, top to bottom), its frame count, ticks per frame and frame order; and the tint the
-  // game gives it in plains (tint [r, g, b], alpha, and `under`, the image drawn untinted under
-  // an overlay such as grass_side). One per file.
-  // An entry with a `url` is an image of Ponder's own (hbui/ponder/assets/). Entity entries can
-  // also name an opaque/cutout image whose alpha the adapter prepared for that material.
+  // 缓存纹理属性
   const textures = new Map();
   P.textureOf = function (entry, mode) {
     const url = (mode && entry[mode]) || entry.url || `pack://${entry.file}?filtering=point${entry.pack ? "&packId=" + entry.pack : ""}`;
@@ -113,11 +100,9 @@
       tint: entry.tint || null, alpha: entry.alpha != null ? entry.alpha : 1, ao: !!entry.ao, under: entry.under ? P.textureOf(entry.under) : null }));
     return t;
   };
-  // The texture P.textureOf made for a URL, or null.
+  // 查询纹理缓存
   P.textureAt = url => textures.get(url) || null;
-  // The piece of the image a look reads, as fractions [x0, y0, x1, y1]: the frame an animation
-  // is on; else a `window`'s 16 by 16 pixels (from the top left when the image has no room for
-  // it, as Scaffold reads it); else, with `crop`, the top left 16 by 16; else all of it.
+  // 计算动画或裁剪纹理区域
   function tileOf(look, ticks) {
     const t = look.tex;
     if (t.frames > 1 && !look.window) {
@@ -131,17 +116,13 @@
     }
     return [0, 0, 1, 1];
   }
-  // Where (s, t) of a tile turned `turn` degrees clockwise lies in the tile as it is.
+  // 旋转纹理坐标
   const unturned = (turn, s, t) => (turn === 90 ? [t, 1 - s] : turn === 180 ? [1 - s, 1 - t] : turn === 270 ? [1 - t, s] : [s, t]);
   const clippedImage = (q, image) => q.clip ? Object.assign({}, image, { clip: q.clip.map(p => [0, 1].map(k =>
     image.a[k] + (image.b[k] - image.a[k]) * p[0] + (image.c[k] - image.a[k]) * p[1])) }) : image;
-  // What a quad draws at `ticks`: its image, the image fractions its corners o, u and v show, and
-  // the outline (fractions) it shows. A quad's tile fractions are its `region` [u0, v0, u1, v1],
-  // or, for one that is not a rectangle of the tile (liquid_models.js), its `uvs`: one per
-  // corner, in order round it from o through u to v. Animated faces keep their coordinates in
-  // one frame; `tile` selects that frame inside the image without moving the face's clip.
+  // 计算面片纹理和裁剪轮廓
   P.quadImage = function (q, ticks) {
-    // Posed entity faces retain an explicit UV basis for clipped/animated atlas regions.
+    // 保留面片纹理基向量
     if (q.image) return clippedImage(q, q.image);
     const look = q.look, tile = tileOf(look, ticks), animated = look.tex.frames > 1 && !look.window;
     const at = st => { const p = unturned(look.turn, st[0], st[1]); return animated ? p : [tile[0] + p[0] * (tile[2] - tile[0]), tile[1] + p[1] * (tile[3] - tile[1])]; };
@@ -156,18 +137,14 @@
   const DIRECTION = [["west", "east"], ["down", "up"], ["north", "south"]];
   const FULL = [0, 0, 1, 1];
 
-  // A quad: block-space corners o, u, v under matrix m, showing `region` [u0, v0, u1, v1]
-  // (fractions of the tile) of a look { tex (P.textureOf), window, turn, crop, tint, dim, solid,
-  // twoSided }: `tint` multiplies it by its model's tint, `dim` false leaves it unshaded, `solid`
-  // marks an opaque face. `cull` is the side of the cell it lies flat against, if any, where a
-  // full neighbour hides it.
+  // 构建面片及遮挡信息
   function quad(out, m, o, u, v, region, look) {
     if (!look || !look.tex) return;
     const a = M.apply(m, o[0], o[1], o[2]), b = M.apply(m, u[0], u[1], u[2]), c = M.apply(m, v[0], v[1], v[2]);
     const du = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], dv = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const lu = Math.hypot(du[0], du[1], du[2]), lv = Math.hypot(dv[0], dv[1], dv[2]);
     if (lu < 1e-6 || lv < 1e-6) return;
-    // Out of the face, as P.FACES' corners wind.
+    // 计算外法线
     const n = [dv[1] * du[2] - dv[2] * du[1], dv[2] * du[0] - dv[0] * du[2], dv[0] * du[1] - dv[1] * du[0]];
     const ln = Math.hypot(n[0], n[1], n[2]);
     if (ln < 1e-12) return;
@@ -181,14 +158,12 @@
       cull: flush ? direction : null, twoSided: !!look.twoSided, solid: !!look.solid,
     });
   }
-  // A face of the box lo..hi, wound as P.FACES[face].
+  // 生成长方体单面
   function box(out, m, lo, hi, face, region, look) {
     const f = P.FACES[face], at = c => [c[0] ? hi[0] : lo[0], c[1] ? hi[1] : lo[1], c[2] ? hi[2] : lo[2]];
     quad(out, m, at(f.o), at(f.u), at(f.v), region, look);
   }
-  // A face as the game's code makes them (LiquidBlockRenderer, ModelPart.Polygon): `pts` (3 or 4,
-  // block space, under matrix m) wound so that (p1 - p0) x (pLast - p0) points out of it, with the
-  // tile fractions `uvs` at them. Shaded by the side it faces most.
+  // 生成带纹理的着色多边形
   function polygon(out, m, pts, uvs, look, twoSided) {
     const w = pts.map(p => M.apply(m, p[0], p[1], p[2])), o = w[0], u = w[1], v = w[w.length - 1];
     const du = [u[0] - o[0], u[1] - o[1], u[2] - o[2]], dv = [v[0] - o[0], v[1] - o[1], v[2] - o[2]];
@@ -201,19 +176,16 @@
       shade: look.dim === false ? 1 : P.SHADE[DIRECTION[ax][n[ax] > 0 ? 1 : 0]], cull: null, twoSided: !!twoSided, solid: !!look.solid && w.length === 4 });
   }
 
-  // vanilla_models.js, liquid_models.js, block_entity_models.js and blocks.js build their quads
-  // with these too.
+  // 导出面片构建函数
   P.blockQuad = quad;
   P.blockBox = box;
   P.blockPolygon = polygon;
 
-  // The model equivalent of hiding block faces inside opaque neighbours. Work in
-  // model space once per posed mesh, never against other objects or screen pixels.
-  // UVs remain attached to the original face; only its visible polygon changes.
+  // 裁剪内部遮挡面
   const visibleModels = new WeakMap(), posedModels = new WeakMap(), facePlans = new WeakMap(), volumePlans = new WeakMap();
 
 
-  // An add-on material's look: its texture from the index, and its render_method.
+  // 解析扩展材质
   function addonLook(index, material) {
     const entry = material && material.texture && index.textures[material.texture];
     if (!entry) return null;
@@ -221,19 +193,18 @@
     return { tex: P.textureOf(entry), color: (index.tints || {})[material.tint_method] || null, dim: material.face_dimming !== false, solid: SOLID.test(method), twoSided: TWO_SIDED.test(method) };
   }
 
-  // minecraft:geometry.full_block, and a geometry no pack has: the unit cube.
+  // 生成单位立方体
   function fullBlock(out, m, materials, index) {
     Object.keys(P.FACES).forEach(face => box(out, m, [0, 0, 0], [1, 1, 1], face, FULL, addonLook(index, materialFor(materials, null, face))));
   }
-  // minecraft:geometry.cross: two upright planes from corner to corner.
+  // 生成交叉平面
   function cross(out, m, materials, index) {
     const look = addonLook(index, materialFor(materials, null, "north"));
     quad(out, m, [0, 1, 0], [1, 1, 1], [0, 0, 0], FULL, look);
     quad(out, m, [1, 1, 0], [0, 1, 1], [1, 0, 0], FULL, look);
   }
 
-  // Box UV: where each face's piece starts and how far it runs (negative: flipped), for a box of
-  // size s (whole pixels), mirrored by swapping east and west and flipping each across.
+  // 计算盒式纹理和镜像
   function boxUv(s, mirror) {
     const list = {
       east: [0, s[2], s[2], s[1]], west: [s[2] + s[0], s[2], s[2], s[1]], up: [s[2] + s[0], s[2], -s[0], -s[2]],
@@ -245,10 +216,9 @@
     }
     return list;
   }
-  // A face's own size in pixels, the uv_size a face without one takes.
+  // 推导面的像素尺寸
   const FACE_SIZE = { east: s => [s[2], s[1]], west: s => [s[2], s[1]], up: s => [s[0], s[2]], down: s => [s[0], s[2]], south: s => [s[0], s[1]], north: s => [s[0], s[1]] };
-  // Pixel corners [u0, v0, u1, v1] of each face the cube shows, and the turn of each. A cube
-  // without uv is box UV from 0, 0.
+  // 解析面纹理矩形和旋转
   function cubeUv(c, mirror) {
     const out = {};
     if (Array.isArray(c.uv) || !c.uv) {
@@ -269,9 +239,7 @@
 
   P.cubeUV = cubeUv;
 
-  // Geometry files measure in pixels: x mirrored (+x is west), y up from the cell's bottom, z
-  // south, the cell's centre at x = z = 0. A rotation turns about x, then y, then z, and with x
-  // mirrored its x and y turn the other way.
+  // 转换镜像坐标旋转
   const toCell = p => [(8 - p[0]) / 16, p[1] / 16, (p[2] + 8) / 16];
   function pivoted(m, pivot, rotation) {
     if (!rotation || !rotation.some(Boolean)) return m;
@@ -280,7 +248,7 @@
     m = M.rotX(M.rotY(M.rotZ(m, rotation[2]), -rotation[1]), -rotation[0]);
     return M.translate(m, -c[0], -c[1], -c[2]);
   }
-  // Cube UV is shared with entity geometry; per-face material names remain block-local.
+  // 复用盒式纹理计算
   function cube(out, boxes, m, c, geo, materials, index, mirror) {
     const o = c.origin, s = c.size, g = c.inflate || 0;
     const lo = toCell([o[0] + s[0] + g, o[1] - g, o[2] - g]), hi = toCell([o[0] - g, o[1] + s[1] + g, o[2] + s[2] + g]);
@@ -295,8 +263,7 @@
       box(out, t, lo, hi, face, uv.map((v, i) => v / (i % 2 ? geo.height : geo.width)), look);
     });
   }
-  // A geometry's bones, each turned about its pivot within its parent. bone_visibility (true,
-  // false or Molang over the block's states) hides a bone and the bones under it.
+  // 组合骨骼变换和可见性
   function custom(out, boxes, m, geo, materials, index, visibility, states) {
     const byName = {}, matrices = {};
     geo.bones.forEach(b => { byName[b.name] = b; });
@@ -309,9 +276,7 @@
     geo.bones.forEach(b => { if (shown(b)) (b.cubes || []).forEach(c => cube(out, boxes, matrixOf(b), c, geo, materials, index, b.mirror === true)); });
   }
 
-  // The model of a block an add-on index has, or null: shape "model" with its quads, `faces`
-  // (each side's texture, for block particles), and `full` when it is a full block filling its
-  // cell, which then hides its neighbours' faces as a vanilla cube does.
+  // 生成扩展方块模型
   const cache = new Map();
   P.addonBlockModel = function (block) {
     const found = blocks.get(P.blockId(block));

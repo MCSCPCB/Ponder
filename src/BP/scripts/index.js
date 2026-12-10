@@ -1,11 +1,7 @@
 import { system, world, CommandPermissionLevel, CustomCommandParamType, CustomCommandStatus } from "@minecraft/server";
 import { CustomForm } from "@minecraft/server-ui";
 
-// Ponder packs by other authors report in with a script event once the world has loaded:
-//   system.sendScriptEvent("ponder:register", JSON.stringify({
-//     modId: "my_mod", script: "ponder_addons/my_mod/plugin.js", items: ["my_mod:widget"] }));
-// script is the plugin, a path under hbui/ in the author's resource pack; items are the items
-// that open Ponder. Built-in scenes live in the main resource pack, so "ponder" has no script.
+// 保存插件和触发物品
 const addons = new Map();
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {
@@ -17,39 +13,37 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   if (!/^[a-z0-9_.-]+$/.test(modId) || !/^ponder_addons\/[a-z0-9_.-]+\/[a-z0-9_./-]+\.js$/.test(script) || script.includes("..")
     || !Array.isArray(items) || items.some(id => typeof id !== "string" || !/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(id))) return;
   addons.set(modId, { script, items });
-  console.warn("[Ponder/BP] registered " + modId + " " + script + " items=" + JSON.stringify(items));
+  console.warn("[Ponder] 已注册 " + modId + " " + script + " 物品=" + JSON.stringify(items));
 });
 
 const hasPonder = (itemId) => [...addons.values()].some((a) => a.items.includes(itemId));
 
-// The resource pack finds these markers in the form, hides the form and draws Ponder over it.
-// ";" ends each, since Ore UI's text runs straight into whatever is drawn next. The stamp tells
-// one form from the next, even for the same item.
+// 生成带时间戳的请求标记
 const marker = (itemId, stamp) => "ponder:" + itemId + "#" + stamp + ";";
 const addonMarker = () => "ponder.addons:" + JSON.stringify([...addons].filter(([, a]) => a.script).map(([modId, a]) => ({ modId, script: a.script }))) + ";";
-// Ponder's Close presses this button when it cannot press the form's own close button.
+// 指定备用关闭按钮标签
 const CLOSE_LABEL = "ponder:close;";
 
-// Opens Ponder for an item. Every way in goes through here.
+// 打开思索表单
 function openPonder(player, itemId) {
-  // Ore UI delivers each form field separately. Keep item, stamp and plugin list in one string
-  // so receiving the title alone is sufficient and cannot borrow another form's plugin list.
+  // 合并物品标记和插件列表
   const mark = marker(itemId, Date.now()) + addonMarker();
-  console.warn("[Ponder/BP] open " + mark);
+  console.warn("[Ponder] 打开 " + mark);
   const form = new CustomForm(player, mark);
   form.label(mark).button(CLOSE_LABEL, () => form.close()).closeButton();
   void form.show();
 }
 
-// Using an item that has scenes opens Ponder.
+// 处理物品使用和潜行用书
 world.afterEvents.itemUse.subscribe((event) => {
   const player = event.source;
   const itemId = event.itemStack?.typeId;
-  if (player?.typeId !== "minecraft:player" || !hasPonder(itemId)) return;
-  openPonder(player, itemId);
+  if (player?.typeId !== "minecraft:player") return;
+  if (itemId === "minecraft:book" && player.isSneaking) openPonder(player, "ponder:tags");
+  else if (hasPonder(itemId)) openPonder(player, itemId);
 });
 
-// Java's /ponder: indexes, or a ResourceLocation and optional target players.
+// 注册思索命令
 system.beforeEvents.startup.subscribe((event) => {
   const registry = event.customCommandRegistry;
   registry.registerCommand({

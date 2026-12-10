@@ -1,4 +1,4 @@
-// Scene elements (foundation/element) and PonderUI's base plate effects.
+// 定义场景元素
 (function () {
   const P = window.Ponder;
 
@@ -21,7 +21,7 @@
     setFade(f) { this.fade.setValue(f); }
     getFade(pt) { return this.fade.getValue(pt); }
   }
-  // WorldSectionElementImpl: the shown part of the world. `version` changes when it must be redrawn.
+  // 管理分区内容和重绘版本
   class WorldSectionElement extends AnimatedSceneElement {
     constructor(selection) {
       super();
@@ -46,12 +46,12 @@
     getAnimatedRotation() { return this.animatedRotation; }
     getAnimatedOffset() { return this.animatedOffset; }
     whileSkipping() { this.built = null; }
-    // WorldSectionElementImpl.reverseTransformVec uses X, Z, Y in this order.
+    // 逆转分区旋转
     reverseTransformVec(vec, pt) {
       const M = P.Mat, r = this.prevAnimatedRotation.map((v, i) => P.lerp(pt, v, this.animatedRotation[i]));
       let p = vec.map((v, i) => v - P.lerp(pt, this.prevAnimatedOffset[i], this.animatedOffset[i]));
       const around = (center, sign) => {
-        // Right-multiplied matrices apply to points in the reverse order.
+        // 逆序组合右乘矩阵
         const rotate = M.mul(M.rotY(M.id(), sign * r[1]), M.mul(M.rotZ(M.id(), sign * r[2]), M.rotX(M.id(), sign * r[0])));
         p = M.apply(rotate, ...p.map((v, i) => v - center[i])).map((v, i) => v + center[i]);
       };
@@ -66,7 +66,7 @@
     mergeOnto(other) { this.visible = false; if (other.isEmpty()) other.set(this.section); else other.add(this.section); }
     setAnimatedOffset(v, force) { this.animatedOffset = v; if (force) this.prevAnimatedOffset = v; }
     setAnimatedRotation(v, force) { this.animatedRotation = v; if (force) this.prevAnimatedRotation = v; }
-    // transformMS: offset, then rotation X, Y, Z about the centre, undone about the anchor.
+    // 组合分区平移和旋转
     transform(m, pt) {
       const M = P.Mat, a = this.prevAnimatedOffset, b = this.animatedOffset;
       m = M.translate(m, P.lerp(pt, a[0], b[0]), P.lerp(pt, a[1], b[1]), P.lerp(pt, a[2], b[2]));
@@ -84,7 +84,7 @@
     queueRedraw() { this.version++; }
   }
 
-  // TextWindowElement: a box beside the scene, at `y` of a 0..200 window or pointing at `vec`.
+  // 保存文字窗口位置
   class TextWindowElement extends AnimatedOverlayElement {
     constructor() { super(); this.textGetter = () => "(?) No text was provided"; this.bakedText = null; this.y = 0; this.vec = null; this.nearScene = false; this.palette = P.Palette.WHITE; }
     render(scene, screen, d, pt, fade) {
@@ -114,7 +114,7 @@
       lines.forEach((l, i) => d.text(l, P.int(targetX - 10), pY + 3 + 9 * i, c, false));
     }
   }
-  // InputWindowElement: a speech box pointing at `sceneSpace` with a key label, a mouse icon and an item.
+  // 保存输入提示
   class InputWindowElement extends AnimatedOverlayElement {
     constructor(sceneSpace, direction) { super(); this.sceneSpace = sceneSpace; this.direction = direction; this.key = null; this.icon = null; this.item = null; }
     builder() {
@@ -151,8 +151,7 @@
   }
   Object.assign(P, { PonderElement, AnimatedSceneElement, AnimatedOverlayElement, WorldSectionElement, TextWindowElement, InputWindowElement });
 
-  // A local rectangle (x0..x1, y0..y1 at z = 0) under matrix `m`, as a CSS affine transform
-  // of a 100 x 100 box: the screen positions of its corners decide the matrix.
+  // 投影局部矩形
   P.quad = function (d, m, x0, y0, x1, y1, top, bottom) {
     const o = P.Mat.apply(m, x0, y0, 0), u = P.Mat.apply(m, x1, y0, 0), v = P.Mat.apply(m, x0, y1, 0);
     const k = P.view.cssPerGui / 100;
@@ -163,11 +162,9 @@
     d.style(d.take("box"), css);
   };
 
-  // PonderUI.renderScene's "kool shadow fx" and finishing flash: on each of the 4 base plate
-  // edges a curtain fading down (shadow) and, while flashing, a green glow rising.
+  // 绘制底板边缘效果
   P.renderPlateEffects = function (d, scene, pt, flashValue) {
     if (scene.hidePlatformShadow) return;
-    const size = scene.basePlateSize;
     let flash = flashValue * 0.9;
     const alpha = flash;
     flash *= flash;
@@ -178,8 +175,9 @@
     m = P.Mat.translate(m, scene.basePlateOffsetX, 0, scene.basePlateOffsetZ);
     m = P.Mat.scale(m, 1, -1, 1);
     for (let f = 0; f < 4; f++) {
+      const size = f % 2 === 0 ? scene.basePlateSize : scene.basePlateDepth;
       m = P.Mat.translate(m, size, 0, 0);
-      // Back-face culling: only the curtains whose plate side faces the viewer are drawn.
+      // 剔除底板背面效果
       const out = P.Mat.apply(m, -size / 2, 0, -1), mid = P.Mat.apply(m, -size / 2, 0, 0);
       if (out[2] - mid[2] > 0) {
         if (flash > 0) {

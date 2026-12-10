@@ -1,14 +1,14 @@
-// Mounts Ponder over the game: opens PonderUI for the item when the bridge sees our form,
-// ticks at 20 Hz, renders every frame with partial ticks, and feeds pointer and keyboard input.
+// 驱动思索界面
 (function () {
   const P = window.Ponder;
   let root = null, open = false;
+  let openRequest = 0, sceneRequest = 0;
 
   function mount() {
     root = document.createElement("div");
     root.className = "ponder-root";
     root.style.display = "none";
-    // The menu background sits under every screen, outside the zooming containers.
+    // 铺设菜单背景
     const background = document.createElement("div");
     background.className = "ponder-screens";
     root.appendChild(background);
@@ -25,8 +25,7 @@
     }
   }
 
-  // Loads the other authors' plugins (their script calls P.addPlugin) before scenes are registered.
-  // Concurrent opens share the pending load; failures may be retried on the next open.
+  // 合并插件加载请求
   const loading = new Map();
   function loadScript(a) {
     const registered = () => P.plugins.some(plugin => (typeof plugin.getModId === "function" ? plugin.getModId() : plugin.modId) === a.modId);
@@ -47,19 +46,19 @@
         window.removeEventListener("error", error);
         if (err) {
           if (el.parentNode) el.parentNode.removeChild(el);
-          P.error("addon failed", a.modId, a.script, err);
+          P.error("插件加载失败", a.modId, a.script, err);
           reject(err);
         } else {
-          P.log("addon registered", a.modId, a.script);
+          P.log("已注册插件", a.modId, a.script);
           resolve();
         }
       };
       window.addEventListener("error", error);
-      const timeout = setTimeout(() => finish(new Error("Plugin load timed out: " + a.script)), 15000);
+      const timeout = setTimeout(() => finish(new Error("插件加载超时：" + a.script)), 15000);
       el.src = "/hbui/" + a.script;
-      el.onload = () => finish(failed || (registered() ? null : new Error("Script did not register plugin " + a.modId)));
-      el.onerror = () => finish(new Error("Cannot load plugin script " + a.script));
-      P.log("load addon", a.modId, a.script);
+      el.onload = () => finish(failed || (registered() ? null : new Error("脚本未注册插件：" + a.modId)));
+      el.onerror = () => finish(new Error("无法加载插件脚本：" + a.script));
+      P.log("加载插件", a.modId, a.script);
       document.head.appendChild(el);
     });
     loading.set(a.script, pending);
@@ -71,31 +70,32 @@
   }
   P.showScenes = function (item, tag) {
     if (!P.doScenesExistForId(item)) return false;
-    try {
+    const request = ++sceneRequest, form = P.bridge.form, navigationId = P.screens.navigationId;
+    return P.loadStructures(P.structurePaths(item)).then(() => {
+      if (request !== sceneRequest || P.bridge.form !== form || P.screens.navigationId !== navigationId) return false;
       P.screens.transitionTo(new P.PonderUI(item, tag)); return true;
-    } catch (error) { P.error("scene failed", error); return false; }
+    }).catch(error => { P.error("场景打开失败", item, error); return false; });
   };
 
   P.bridge.onOpen = function (item, addons) {
-    const form = P.bridge.form;
+    const form = P.bridge.form, request = ++openRequest;
+    sceneRequest++;
+    const isCurrent = () => request === openRequest && P.bridge.form === form;
     return Promise.all([loadAddons(addons), P.loadBlockData(addons)]).then(() => {
-      if (P.bridge.form !== form) return;
+      if (!isCurrent()) return;
       P.registerAll();
-      P.log("scene registry", "plugins=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","),
-        "items=" + P.indexedItems().length);
-      return P.loadStructures(P.structurePaths()).catch(() => {
-        // Each failure is already logged with its path. Compilation rejects a scene
-        // whose own structure is missing; the index and unrelated scenes still work.
-      });
+      P.log("场景已注册", "插件=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","),
+        "物品数=" + P.indexedItems().length);
+      if (item !== "ponder:index" && item !== "ponder:tags") return P.loadStructures(P.structurePaths(item));
     }).then(() => {
-      if (P.bridge.form !== form) return false; // the form closed, or another opened, while loading
+      if (!isCurrent()) return false; // 丢弃过期加载结果
       let screen = null;
       if (item === "ponder:index") screen = new P.PonderIndexScreen();
       else if (item === "ponder:tags") screen = new P.PonderTagIndexScreen();
       else if (P.doScenesExistForId(item)) screen = new P.PonderUI(item);
       else {
-        P.error("no scenes for", item, "requested addons=" + JSON.stringify(addons),
-          "registered plugins=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","));
+        P.error("未找到场景", item, "请求插件=" + JSON.stringify(addons),
+          "已注册插件=" + P.plugins.map(p => typeof p.getModId === "function" ? p.getModId() : p.modId).join(","));
         return false;
       }
       P.updateView();
@@ -103,18 +103,20 @@
       root.style.display = "";
       open = true;
       P.screens.transitionTo(screen);
-      P.log("open", item, `gui ${P.view.width}x${P.view.height} scale ${P.view.scale} font ${P.fontReady() ? "ok" : "not loaded"}`);
+      P.log("已打开", item, `界面=${P.view.width}x${P.view.height} 缩放=${P.view.scale} 字体=${P.fontReady() ? "已加载" : "未加载"}`);
       return true;
     });
   };
   P.bridge.onClose = function () {
+    openRequest++;
+    sceneRequest++;
     open = false;
     P.input.reset();
     root.style.display = "none";
     P.screens.reset();
   };
 
-  // 20 ticks a second; frames in between are drawn at the partial tick.
+  // 更新场景并插值绘制
   let last = Date.now(), acc = 0, viewKey = "";
   function frame() {
     requestAnimationFrame(frame);
@@ -147,16 +149,16 @@
     let suppressMouseUntil = 0, touchLogCount = 0;
     const stop = e => { e.preventDefault(); e.stopPropagation(); };
     const consumeTouch = e => { stop(e); suppressMouseUntil = Date.now() + 800; };
-    // A short native trace distinguishes stale packs, missing events and failed hit tests.
+    // 记录限量触屏日志
     const traceTouch = (e, state) => {
       if (!P.DEBUG || touchLogCount >= 12) return;
       touchLogCount++;
-      P.log("input", e.type, state,
-        "changed=" + (e.changedTouches ? e.changedTouches.length : "-"),
-        "touches=" + (e.touches ? e.touches.length : "-"),
-        "gui=" + P.input.pointer.map(Math.round).join(","), "scale=" + P.view.cssPerGui);
+      P.log("输入", e.type, state,
+        "变化触点=" + (e.changedTouches ? e.changedTouches.length : "-"),
+        "触点=" + (e.touches ? e.touches.length : "-"),
+        "坐标=" + P.input.pointer.map(Math.round).join(","), "缩放=" + P.view.cssPerGui);
     };
-    // Gameface exposes touches but not changedTouches. Read native TouchLists by index.
+    // 按索引查找触点
     const findTouch = (list, id) => {
       if (!list) return null;
       for (let i = 0; i < list.length; i++) {
@@ -173,7 +175,7 @@
         touch.moved = true; P.ponderTooltip.reset();
       }
     };
-    // Gameface sends no `click` to plain elements; presses are mousedown.
+    // 处理鼠标点击
     root.addEventListener("mousedown", e => {
       e.stopPropagation();
       if (P.input.touch || Date.now() < suppressMouseUntil) return;
@@ -188,13 +190,13 @@
     });
     root.addEventListener("touchstart", e => {
       const t = findTouch(e.changedTouches || e.touches), screen = P.screens.current;
-      if (!screen || !hasPosition(t)) { traceTouch(e, !screen ? "no-screen" : "no-position"); return; }
+      if (!screen || !hasPosition(t)) { traceTouch(e, !screen ? "无界面" : "无坐标"); return; }
       consumeTouch(e);
-      if (P.input.touch) { traceTouch(e, "already-active"); return; }
+      if (P.input.touch) { traceTouch(e, "已有手势"); return; }
       const mouse = P.input.pointer = toGui(t);
       P.input.mode = "touch";
       P.input.touch = { id: t.identifier, start: mouse, screen, widget: screen.widgets.find(w => w.isVisible() && w.isMouseOver(...mouse)), moved: false };
-      traceTouch(e, P.input.touch.widget ? "widget-down" : "scene-down");
+      traceTouch(e, P.input.touch.widget ? "按下控件" : "按下场景");
       screen.mouse = mouse;
       if (screen.identifyMode) screen.updateIdentifiedItem(screen.activeScene());
     });
@@ -208,29 +210,28 @@
     });
     const endTouch = (e, cancel) => {
       const touch = P.input.touch;
-      if (!touch) { traceTouch(e, "no-gesture"); return; }
-      // Native events can include the released contact in touches. Its presence on an
-      // end event must not be interpreted as "still down", or taps never reach buttons.
+      if (!touch) { traceTouch(e, "无手势"); return; }
+      // 识别释放触点
       const ended = e.changedTouches || e.touches, t = findTouch(ended, touch.id);
-      if (ended && ended.length > 0 && !t) { traceTouch(e, "other-touch"); return; }
-      if (e.changedTouches && !t && !cancel) { traceTouch(e, "empty-change"); return; }
+      if (ended && ended.length > 0 && !t) { traceTouch(e, "其他触点"); return; }
+      if (e.changedTouches && !t && !cancel) { traceTouch(e, "无变化触点"); return; }
       consumeTouch(e);
-      // An empty native list supplies no final position; use the last tracked one.
+      // 沿用最后触点坐标
       moveTouch(touch, t);
       P.input.touch = null;
       if (cancel || !ended || touch.moved || touch.screen !== P.screens.current) {
-        traceTouch(e, cancel ? "cancelled" : !ended ? "no-data" : touch.moved ? "drag" : "screen-changed");
+        traceTouch(e, cancel ? "已取消" : !ended ? "无数据" : touch.moved ? "拖动" : "界面已切换");
         return;
       }
       const mouse = P.input.pointer;
       const hit = !touch.widget || touch.widget.isMouseOver(...mouse);
-      traceTouch(e, hit ? "tap" : "outside-widget");
+      traceTouch(e, hit ? "点击" : "控件外释放");
       if (hit) touch.screen.mouseClicked(mouse[0], mouse[1], 0);
     };
     root.addEventListener("touchend", e => endTouch(e, false));
     root.addEventListener("touchcancel", e => endTouch(e, true));
     root.addEventListener("contextmenu", stop);
-    // Escape stays with the game, which closes the form (and so Ponder).
+    // 交由游戏处理退出键
     document.addEventListener("keydown", e => {
       if (!open || !P.screens.current || e.keyCode === 27) return;
       if (e.keyCode === 8) { P.input.back(); stop(e); return; }
@@ -253,7 +254,7 @@
     listen();
     P.bridge.start();
     requestAnimationFrame(frame);
-    P.log("ponder ready", "input=touch-v2");
+    P.log("思索已就绪", "触屏版本=2");
   }
   if (document.body) start();
   else document.addEventListener("DOMContentLoaded", start);

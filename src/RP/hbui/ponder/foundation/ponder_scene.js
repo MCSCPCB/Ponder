@@ -1,4 +1,4 @@
-// PonderScene and the instructions of its schedule (foundation/instruction).
+// 管理场景时间指令
 (function () {
   const P = window.Ponder;
 
@@ -23,12 +23,12 @@
       this.elements = [];
       this.linked = new Map();
       this.schedule = [];
-      this.entityTypes = [];
       this.prepare = [];
       this.activeSchedule = [];
       this.keyframeTimes = [];
       this.basePlateOffsetX = this.basePlateOffsetZ = 0;
       this.basePlateSize = world.xSpan();
+      this.basePlateDepth = world.size.z;
       this.scaleFactor = 1;
       this.yOffset = 0;
       this.hidePlatformShadow = false;
@@ -122,6 +122,7 @@
     getBasePlateOffsetX() { return this.basePlateOffsetX; }
     getBasePlateOffsetZ() { return this.basePlateOffsetZ; }
     getBasePlateSize() { return this.basePlateSize; }
+    getBasePlateDepth() { return this.basePlateDepth; }
     getScaleFactor() { return this.scaleFactor; }
     getYOffset() { return this.yOffset; }
     getTotalTime() { return this.totalTime; }
@@ -188,7 +189,7 @@
       t.yRotation.chase(y, 0.1, P.Chaser.EXP);
     }
   }
-  // Fades an overlay element in over 5 ticks, holds it, fades it out (fade * fade).
+  // 淡入淡出覆盖元素
   const FADE_TIME = 5;
   class FadeInOut extends Ticking {
     constructor(duration) { super(false, duration + 2 * FADE_TIME); }
@@ -208,11 +209,11 @@
     hide() { this.element.visible = false; }
     applyFade(scene, fade) { this.element.setFade(fade); }
   }
-  // ShowInputInstruction: the input window fades in and out like a text window.
+  // 淡入淡出输入提示
   class ShowInput extends Text {
     constructor(element, duration) { super(element, duration); }
   }
-  // Direction.getNormal scaled by .5, for elements sliding in or out of the scene.
+  // 计算元素进出位移
   const NORMALS = { DOWN: [0, -1, 0], UP: [0, 1, 0], NORTH: [0, 0, -1], SOUTH: [0, 0, 1], WEST: [-1, 0, 0], EAST: [1, 0, 0] };
   P.fadeVecOf = dir => (dir && NORMALS[dir] ? NORMALS[dir].map(v => v * 0.5) : null);
   P.normalOf = dir => NORMALS[dir];
@@ -268,8 +269,7 @@
       });
     }
   }
-  // ReplaceBlocksInstruction: `stateToUse` maps each block of the selection inside the world
-  // to its new one; air is replaced only if `replaceAir`.
+  // 替换选区方块
   class ReplaceBlocks extends Instruction {
     constructor(selection, stateToUse, replaceAir, spawnParticles) {
       super(); this.selection = selection; this.stateToUse = stateToUse; this.replaceAir = replaceAir; this.spawnParticles = spawnParticles;
@@ -305,8 +305,7 @@
     }
   }
   const OPPOSITE = { DOWN: "UP", UP: "DOWN", NORTH: "SOUTH", SOUTH: "NORTH", WEST: "EAST", EAST: "WEST" };
-  // AnimateElementInstruction: adds totalDelta over `ticks` through getter/setter, landing on
-  // exactly the target on the last tick.
+  // 分配逐刻动画增量
   class AnimateElement extends Ticking {
     constructor(link, totalDelta, ticks, setter, getter) {
       super(false, ticks);
@@ -324,13 +323,13 @@
       this.setter(this.element, this.getter(this.element).map((v, i) => v + this.deltaPerTick[i]));
     }
   }
-  // AnimateWorldSectionInstruction
+  // 创建分区变换动画
   AnimateElement.moveSection = (link, offset, ticks) =>
     new AnimateElement(link, offset, ticks, (e, v) => e.setAnimatedOffset(v, ticks === 0), e => e.animatedOffset);
   AnimateElement.rotateSection = (link, rotation, ticks) =>
     new AnimateElement(link, rotation, ticks, (e, v) => e.setAnimatedRotation(v, ticks === 0), e => e.animatedRotation);
 
-  // EmitParticlesInstruction: `runsPerTick` particles per tick, with the fraction as a chance of one more.
+  // 按概率补足粒子发射量
   class EmitParticles extends Ticking {
     constructor(anchor, emitter, runsPerTick, ticks) { super(false, ticks); this.anchor = anchor; this.emitter = emitter; this.runsPerTick = runsPerTick; }
     tick(scene) {

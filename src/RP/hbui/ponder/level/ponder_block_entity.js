@@ -1,5 +1,4 @@
-// Client block entities owned by PonderLevel. Structures store Bedrock NBT; scene callbacks
-// use typed objects and CompoundTag, as BlockEntityDataInstruction does on Java.
+// 解析方块实体
 (function () {
   const P = window.Ponder;
   class CompoundTag {
@@ -159,7 +158,7 @@
     constructor(world, pos, block) { super(world, pos, block); this.open = this.openO = 0; this.flip = this.flipO = 0; this.rot = this.rotO = 0; }
     tick() {
       super.tick(); this.openO = this.open; this.flipO = this.flip; this.rotO = this.rot;
-      // PonderLevel has no nearby player: the book stays shut and slowly turns.
+      // 让附魔台书本闭合缓转
       this.open = Math.max(0, this.open - 0.1); this.rot += 0.02;
     }
   }
@@ -227,7 +226,7 @@
     fromBedrock(tag) { return { Delay: tag.Delay == null ? 20 : tag.Delay, SpawnData: { entity: { id: tag.EntityIdentifier || "minecraft:pig" } } }; }
     tick() {
       super.tick(); this.spinO = this.spin;
-      // SchematicLevel has no nearby players, so BaseSpawner remains inactive.
+      // 保持刷怪笼停用
     }
     getDisplayEntity() { return null; }
     getSpawnData() { return this.data.SpawnData && this.data.SpawnData.entity || {}; }

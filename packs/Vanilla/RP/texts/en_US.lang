@@ -1,5 +1,7 @@
 vanilla.ponder.tag.rail_logistics=Rail Logistics
 vanilla.ponder.tag.rail_logistics.description=Components and blocks used to transport and transfer items along rails
+vanilla.ponder.tag.coordinate_space=Coordinate Space
+vanilla.ponder.tag.coordinate_space.description=Directions and positions in three-dimensional space
 
 vanilla.ponder.debug_coords.header=Coordinate Space
 vanilla.ponder.debug_coords.text_1=Das X axis

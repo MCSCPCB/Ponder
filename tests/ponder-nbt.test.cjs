@@ -17,7 +17,7 @@ function stringTag(bytes, littleEndian = false) {
 }
 
 test("NBT strings decode standard UTF-8 in both byte orders without browser APIs", () => {
-  const expected = "方块\u0000 café 😀";
+  const expected = "Java 结构 Chest 箱子\u0000 café 😀";
   for (const littleEndian of [false, true]) {
     const raw = stringTag(Buffer.from(expected), littleEndian);
     assert.equal(NBT.read(bufferOf(raw), littleEndian).s, expected);
@@ -26,8 +26,8 @@ test("NBT strings decode standard UTF-8 in both byte orders without browser APIs
 });
 
 test("Java modified UTF-8 preserves encoded NUL and supplementary characters", () => {
-  const raw = stringTag(Buffer.from([0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]));
-  assert.equal(NBT.read(bufferOf(raw), false).s, "\u0000😀");
+  const raw = stringTag(Buffer.from([0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80, ...Buffer.from(" Java 箱子")]));
+  assert.equal(NBT.read(bufferOf(raw), false).s, "\u0000😀 Java 箱子");
 });
 
 test("malformed NBT roots, UTF-8 and truncated strings fail explicitly", () => {

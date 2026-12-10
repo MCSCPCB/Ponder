@@ -1,18 +1,12 @@
-// Plugin registration, after Java's PonderIndex and the helpers in
-// api/registration (PonderPlugin, PonderSceneRegistrationHelper, PonderTagRegistrationHelper,
-// MultiSceneBuilder, MultiTagBuilder, StoryBoardEntry, TagBuilder, SharedTextRegistrationHelper,
-// IndexExclusionHelper). A plugin is { getModId(), name, registerScenes(helper), registerTags(helper),
-// registerSharedText(helper), onPonderLevelRestore(level), indexExclusions(helper) }; everything
-// is optional except getModId. `name` is the mod name the tag index shows (Java asks the mod loader;
-// Bedrock has none), getModId() otherwise. Plugins are sorted "create" first, then by id, as Java does.
+// 管理插件注册
 (function () {
   const P = window.Ponder;
   const plugins = (P.plugins = []);
-  const scenes = new Map(); // item id -> [{ namespace, schematic, storyboard, component, tags, ordering }]
-  const tags = new Map(); // "namespace:path" -> tag
-  const listedTags = []; // tags added to the index, in registration order
-  const tagItems = new Map(); // "namespace:path" -> item ids, in registration order
-  const shared = new Map(); // "namespace:path" -> English default
+  const scenes = new Map(); // 保存物品关联场景
+  const tags = new Map(); // 保存分类索引
+  const listedTags = []; // 保存分类注册顺序
+  const tagItems = new Map(); // 保存分类物品集合
+  const shared = new Map(); // 保存默认共用文本
 
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   const modIdOf = p => (typeof p.getModId === "function" ? p.getModId() : p.modId);
@@ -24,13 +18,12 @@
     plugins.splice(i, 0, plugin);
   };
 
-  // ResourceLocation is a "namespace:path" string; a bare path takes the plugin's namespace.
+  // 补全插件命名空间
   const loc = (namespace, path) => (path.indexOf(":") >= 0 ? path : namespace + ":" + path);
   const pathOf = l => l.slice(l.indexOf(":") + 1);
   const unpack = values => values.length === 1 && typeof values[0] !== "string" && values[0] && values[0][Symbol.iterator] ? Array.from(values[0]) : values;
 
-  // TagBuilder. `icon` is an item id, `texture` a 64x64 image path, `mainItem` the item the tag
-  // screen shows beside the list. A tag is registered only when register() is called.
+  // 构建分类信息
   class TagBuilder {
     constructor(id) {
       this.id = id;
@@ -45,22 +38,20 @@
     title(t) { this._title = t; return this; }
     description(t) { this._description = t; return this; }
     addToIndex() { this._addToIndex = true; return this; }
-    // textures/ponder/tag/<path>.png of the location's namespace, which on Bedrock is the
-    // plugin's own folder hbui/ponder_addons/<namespace>/. A bare path uses the tag's namespace.
+    // 解析分类图标路径
     icon(location) {
       const l = loc(this.namespace, location), ns = l.slice(0, l.indexOf(":"));
       this._texture = `/hbui/ponder_addons/${ns}/textures/ponder/tag/${pathOf(l)}.png`;
       return this;
     }
     idAsIcon() { return this.icon(this.id); }
-    // item(item) uses it as both icon and main item, as Java's single-argument overload does.
+    // 设置分类物品图标
     item(item, useAsIcon, useAsMainItem) {
       if (useAsIcon === undefined || useAsIcon) this._icon = item;
       if (useAsMainItem === undefined || useAsMainItem) this._mainItem = item;
       return this;
     }
-    // PonderTagRegistry.registerTag plus PonderLocalization.registerTag. Lang keys are
-    // <namespace>.ponder.tag.<path>[.description], with the builder's strings as English defaults.
+    // 注册分类和本地化文本
     register() {
       const key = this.id, ns = this.namespace, path = pathOf(key);
       const title = this._title, description = this._description;
@@ -77,12 +68,12 @@
     }
   }
 
-  // StoryBoardEntry. The scene id is the schematic's path, as PonderSceneBuilder.title sets it.
+  // 保存场景注册信息
   class StoryBoardEntry {
     constructor(namespace, component, schematic, storyboard) {
       this.namespace = namespace;
       this.component = component;
-      this.schematic = schematic; // a path under the plugin's structures/, or { size, fill(world) }
+      this.schematic = schematic; // 保存场景结构定义
       this.storyboard = storyboard;
       this.tags = [];
       this.ordering = [];
@@ -106,7 +97,7 @@
     constructor(namespace, keyFunction) { this.namespace = namespace; this.keyFunction = keyFunction || (id => id); }
     withKeyFunction(fn) { return new SceneHelper(this.namespace, fn); }
     asLocation(path) { return loc(this.namespace, path); }
-    // addStoryBoard(component, schematic, storyboard, tag...)
+    // 注册物品场景
     addStoryBoard(component, schematic, storyboard, ...tags) {
       component = this.keyFunction(component);
       const entry = new StoryBoardEntry(this.namespace, component, schematic, storyboard);
@@ -115,8 +106,7 @@
       scenes.get(component).push(entry);
       return entry;
     }
-    // MultiSceneBuilder: forComponents(component...).addStoryBoard(schematic, storyboard, tag...),
-    // where the last argument may instead be a function that gets each StoryBoardEntry (extras).
+    // 批量注册物品场景
     forComponents(...components) {
       components = unpack(components);
       const helper = this;
@@ -134,8 +124,7 @@
     }
   }
 
-  // Tags and components are linked through PonderTagRegistry's componentTagMap; a tag id is
-  // "namespace:path" (a bare path takes the plugin's namespace), a component an item id.
+  // 关联分类与物品
   class TagHelper {
     constructor(namespace, keyFunction) { this.namespace = namespace; this.keyFunction = keyFunction || (id => id); }
     withKeyFunction(fn) { return new TagHelper(this.namespace, fn); }
@@ -145,13 +134,13 @@
       if (!tagItems.has(key)) tagItems.set(key, new Set());
       tagItems.get(key).add(this.keyFunction(component));
     }
-    // MultiTagBuilder.Tag: addToTag(tag...).add(component).add(...)
+    // 批量添加分类物品
     addToTag(...tags) {
       tags = unpack(tags);
       const builder = { add: (...components) => { unpack(components).forEach(c => tags.forEach(t => this.addTagToComponent(c, t))); return builder; } };
       return builder;
     }
-    // MultiTagBuilder.Component: addToComponent(component...).add(tag).add(...)
+    // 批量添加物品分类
     addToComponent(...components) {
       components = unpack(components);
       const builder = { add: (...tags) => { unpack(tags).forEach(t => components.forEach(c => this.addTagToComponent(c, t))); return builder; } };
@@ -165,13 +154,12 @@
       this.predicates.push(typeof itemOrPredicate === "function" ? itemOrPredicate : item => item === itemOrPredicate);
       return this;
     }
-    // Bedrock item and block types are ids. A predicate selects the class of variants.
+    // 设置索引排除规则
     excludeItemVariants(matches, original) { return this.exclude(id => id !== original && matches(id)); }
     excludeBlockVariants(matches, original) { return this.exclude(id => id !== original && P.isBlockItem(id) && matches(id)); }
   }
 
-  // PonderIndex.registerAll + gatherSharedText. Called once, after every plugin has been added.
-  // Rebuild the registries when another pack's plugins arrive.
+  // 重建插件注册表
   P.registerAll = function () {
     scenes.clear(); tags.clear(); listedTags.length = 0; tagItems.clear(); shared.clear(); P.registeredText.clear();
     plugins.forEach(p => { if (p.registerScenes) p.registerScenes(new SceneHelper(modIdOf(p))); });
@@ -190,22 +178,22 @@
     P.indexExclusions = exclusions;
   };
 
-  // PonderLocalization.getShared: <namespace>.ponder.shared.<path>.
+  // 查询共用文本
   P.sharedText = (namespace, key) => { const id = loc(namespace, key); return P.localize(id.replace(":", ".ponder.shared."), shared.get(id)); };
   P.getSpecific = (id, key, ...params) => P.format(P.localize(id.replace(":", ".ponder.") + "." + key, P.registeredText.get(id.replace(":", ".ponder.") + "." + key)), ...params);
   P.getTagName = id => P.tag(id).title;
   P.getTags = item => Array.from(tagItems).filter(entry => entry[1].has(item)).map(entry => P.tag(entry[0]));
 
-  // SceneRegistryAccess: index exclusions affect listing only, never whether a scene opens.
+  // 检查物品场景
   P.doScenesExistForId = item => scenes.has(item);
 
-  // The items the index lists: everything a scene was registered for, minus the exclusions.
+  // 列出可见场景物品
   P.indexedItems = function () {
     const items = [];
     scenes.forEach((_, item) => { if (!P.indexExclusions.some(p => p(item))) items.push(item); });
     return items;
   };
-  // TagRegistryAccess.getListedTags, grouped by the plugin that added them (PonderTagIndexScreen).
+  // 按命名空间分组分类
   P.listedTagsByNamespace = function () {
     const by = new Map();
     listedTags.forEach(t => { if (!by.has(t.namespace)) by.set(t.namespace, []); by.get(t.namespace).push(t); });
@@ -214,17 +202,17 @@
   P.tag = id => tags.get(id) || { id, namespace: id.split(":")[0], icon: "minecraft:barrier", mainItem: null, items: Array.from(tagItems.get(id) || []),
     title: P.translate("ponder.tag.not_registered"), description: id };
 
-  // Every structure path the registered scenes use, as the page fetches it.
-  P.structurePaths = function () {
+  // 收集所需结构路径
+  P.structurePaths = function (item) {
     const paths = new Set();
-    scenes.forEach(list => list.forEach(e => { if (typeof e.schematic === "string") paths.add(structurePath(e)); }));
+    const lists = item === undefined ? Array.from(scenes.values()) : [scenes.get(item) || []];
+    lists.forEach(list => list.forEach(e => { if (typeof e.schematic === "string") paths.add(structurePath(e)); }));
     return Array.from(paths);
   };
-  // A plugin's structures live in hbui/ponder_addons/<modId>/structures/<path>.(mcstructure|nbt).
+  // 生成结构相对路径
   const structurePath = e => `ponder_addons/${e.namespace}/structures/${e.schematic}`;
 
-  // PonderSceneRegistry.compile plus PonderUI.orderScenes. Scene order is registration order, except
-  // where an entry's orderBefore/orderAfter says otherwise; a cycle throws, as Java's sort does.
+  // 编译并排序物品场景
   P.compileScenes = function (item) {
     const entries = (scenes.get(item) || []).slice();
     const compiled = entries.map(entry => {
@@ -256,7 +244,7 @@
       if (!other) return;
       edges.get(o.type === "BEFORE" ? s : other).push(o.type === "BEFORE" ? other : s);
     }));
-    // Graph nodes are inserted in reverse; a cycle leaves the scenes unordered, as Java does.
+    // 循环依赖时保留原序
     const result = [], visited = new Set(), visiting = new Set();
     const dfs = node => {
       if (visiting.has(node)) return false;
@@ -268,11 +256,11 @@
       result.push(node);
       return true;
     };
-    if (!list.slice().reverse().every(dfs)) { P.log("Unable to sort PonderScenes, using unordered List"); return list; }
+    if (!list.slice().reverse().every(dfs)) { P.log("场景排序失败，保留原顺序"); return list; }
     return result.reverse();
   }
 
-  // Every scene owns its selection bounds; vectors and positions keep Java's chainable API.
+  // 构建选区和向量工具
   const S = P.Selection;
   const coords = (x, y, z) => typeof x === "object" ? Array.from(x) : [x, y, z];
   const vector = {
@@ -317,16 +305,21 @@
     }
     getScene() { return this.scene; }
     addInstruction(i) { this.scene.schedule.push(typeof i === "function" ? new I.Simple(i) : i); }
-    // PonderLocalization.getSpecific: <namespace>.ponder.<scene>.header, text_1, text_2...
+    // 生成场景本地化键
     title(id, title) { this.scene.id = this.scene.namespace + ":" + id; P.registerText(this.specificKey("header"), title); this.scene.title = P.localize(this.specificKey("header"), title); }
     specificKey(k) { return this.scene.namespace + ".ponder." + this.scene.id.split(":")[1] + "." + k; }
-    configureBasePlate(xOffset, zOffset, size) { const s = this.scene; s.basePlateOffsetX = xOffset; s.basePlateOffsetZ = zOffset; s.basePlateSize = size; }
+    configureBasePlate(xOffset, zOffset, size, depth = size) {
+      const s = this.scene;
+      s.basePlateOffsetX = xOffset; s.basePlateOffsetZ = zOffset;
+      s.basePlateSize = size; s.basePlateDepth = depth;
+    }
     scaleSceneView(factor) { this.scene.scaleFactor = factor; }
     removeShadow() { this.scene.hidePlatformShadow = true; }
     setSceneOffsetY(y) { this.scene.yOffset = y; }
     showBasePlate() {
       const s = this.scene;
-      this.world().showSection(this.util.select().cuboid([s.basePlateOffsetX, 0, s.basePlateOffsetZ], [s.basePlateSize - 1, 0, s.basePlateSize - 1]), "UP");
+      this.world().showSection(this.util.select().cuboid([s.basePlateOffsetX, 0, s.basePlateOffsetZ],
+        [s.basePlateSize - 1, 0, s.basePlateDepth - 1]), "UP");
     }
     idle(ticks) { this.addInstruction(new I.Delay(ticks)); }
     idleSeconds(seconds) { this.idle(seconds * 20); }
@@ -402,13 +395,13 @@
         } else w.setBlockBreakingProgress(pos[0], pos[1], pos[2], progress + 1);
       });
     }
-    // Blocks are Bedrock ids or { id, states } (P.block); state functions map one to the next.
+    // 映射选区方块状态
     setBlocks(selection, block, spawnParticles) { this.b.addInstruction(new I.ReplaceBlocks(selection, () => block, true, spawnParticles)); }
     destroyBlock(pos) { this.setBlock(pos, null, true); }
     setBlock(pos, block, spawnParticles) { this.setBlocks(at(pos), block, spawnParticles); }
     replaceBlocks(selection, block, spawnParticles) { this.modifyBlocks(selection, () => block, spawnParticles); }
     modifyBlock(pos, stateFunc, spawnParticles) { this.modifyBlocks(at(pos), stateFunc, spawnParticles); }
-    // Property.cycle walks the declared domain; arbitrary values never turn into booleans.
+    // 循环切换合法状态值
     cycleBlockProperty(pos, state) {
       this.modifyBlocks(at(pos), b => {
         const states = P.blockStates(b);
@@ -427,8 +420,7 @@
         if (entity instanceof type) consumer(entity);
       });
     }
-    // BlockEntityDataInstruction passes Java-shaped NBT and only rebuilds block geometry when
-    // explicitly requested. Block entity renderers read their live objects each frame.
+    // 修改方块实体数据
     modifyBlockEntityNBT(selection, type, consumer, reDrawBlocks) {
       this.b.addInstruction(scene => {
         selection.forEach(pos => {
@@ -442,7 +434,7 @@
         if (reDrawBlocks) redraw(scene);
       });
     }
-    // Entities. createEntity spawns one from a factory that gets the world.
+    // 通过工厂创建实体
     createEntity(factory) {
       const link = new P.ElementLink(P.EntityElement);
       this.b.addInstruction(scene => {
@@ -492,11 +484,10 @@
 
   class SpecialInstructions {
     constructor(b) { this.b = b; }
-    // MovePoiInstruction; a block position means its centre.
+    // 移动关注点
     movePointOfInterest(location) { this.b.addInstruction(scene => scene.setPointOfInterest(location instanceof P.BlockPos ? vector.centerOf(location) : location)); }
     hideElement(link, direction) { this.b.addInstruction(new I.FadeOutOfScene(15, direction, link)); }
-    // A parrot at `location` in a ParrotPose (P.ParrotPose.FacePointOfInterestPose, ...),
-    // fading in from above.
+    // 创建淡入鹦鹉
     createBirb(location, pose) {
       const link = new P.ElementLink(P.ParrotElement), parrot = new P.ParrotElement(location, pose);
       this.b.scene.prepare.push(() => parrot.prepare());
@@ -513,7 +504,7 @@
     moveParrot(link, offset, duration) {
       this.b.addInstruction(new I.AnimateElement(link, offset, duration, (e, v) => e.setPositionOffset(v, duration === 0), e => e.getPositionOffset()));
     }
-    // MinecartConstructor receives the level and spawn coordinates and may configure the cart.
+    // 调用矿车构造函数
     createCart(location, angle, factory) {
       const link = new P.ElementLink(P.MinecartElement), cart = new P.MinecartElement(location, angle, factory);
       this.b.scene.prepare.push(() => cart.prepare());
@@ -529,11 +520,11 @@
     }
   }
 
-  // TextElementBuilder
+  // 构建文字显示指令
   class OverlayInstructions {
     constructor(b) { this.b = b; }
     showOutline(color, slot, selection, duration) { this.b.addInstruction(new I.OutlineSelection(color, slot, selection, duration)); }
-    // Boxes are [[minX, minY, minZ], [maxX, maxY, maxZ]] in scene space.
+    // 定义场景包围盒
     chaseBoundingBoxOutline(color, slot, box, duration) { this.b.addInstruction(new I.ChaseAABB(color, slot, box, duration)); }
     showLine(color, start, end, duration) { this.b.addInstruction(new I.Line(color, start, end, duration, false)); }
     showBigLine(color, start, end, duration) { this.b.addInstruction(new I.Line(color, start, end, duration, true)); }
@@ -541,7 +532,7 @@
       return this.textBuilder(new P.TextWindowElement(), e => new I.TextWithOutline(e, duration, selection)).pointAt(selection.getCenter());
     }
     showText(duration) { return this.textBuilder(new P.TextWindowElement(), e => new I.Text(e, duration)); }
-    // Value box highlights. `side` is a Direction name ("UP", "NORTH", ...).
+    // 显示数值输入高亮
     showCenteredScrollInput(pos, side, duration) { this.showScrollInput(vector.blockSurface(pos, side), side, duration); }
     showScrollInput(location, side, duration) {
       const axis = P.normalOf(side).findIndex(v => v !== 0), s = 1 / 16, q = 1 / 4;
@@ -551,14 +542,14 @@
       const s = 1 / 16, q = 1 / 6, v = vector.blockSurface(pos, "DOWN");
       this.b.addInstruction(new I.HighlightValueBox([v[0], v[1] + 3 / 16, v[2]], [q, s, q], duration));
     }
-    // showFilterSlotInput(location, duration) or showFilterSlotInput(location, side, duration)
+    // 显示过滤槽提示
     showFilterSlotInput(location, side, duration) {
       if (typeof side === "number") { this.b.addInstruction(new I.HighlightValueBox(location, [0.1, 0.1, 0.1], side)); return; }
       const n = P.normalOf(side);
       location = location.map((v, i) => v - n[i] * 3 / 128);
       this.b.addInstruction(new I.HighlightValueBox(location, n.map(v => (1 - Math.abs(v)) * 11 / 128), duration));
     }
-    // InputWindowElement: the builder fills in the key, mouse icon and item before the scene runs.
+    // 配置输入提示
     showControls(sceneSpace, direction, duration) {
       const element = new P.InputWindowElement(sceneSpace, direction);
       this.b.addInstruction(new I.ShowInput(element, duration));
@@ -568,10 +559,10 @@
       this.b.addInstruction(instruction(element));
       const b = this.b, builder = {
         text: (t, ...params) => { const key = b.specificKey("text_" + ++b.textIndex); P.registerText(key, t); element.textGetter = () => P.format(P.localize(key, t), ...params); return builder; },
-        // sharedText(key) or sharedText(key, ...params), from this plugin's registerSharedText.
+        // 格式化插件共用文本
         sharedText: (key, ...params) => { element.textGetter = () => P.format(P.sharedText(b.scene.namespace, key), ...params); return builder; },
         pointAt: v => { element.vec = v; return builder; },
-        independent: y => { element.y = y || 0; return builder; },
+        independent: y => { element.vec = null; element.y = y || 0; return builder; },
         colored: c => { element.palette = c; return builder; },
         placeNearTarget: () => { element.nearScene = true; return builder; },
         attachKeyFrame: () => { b.addLazyKeyframe(); return builder; },

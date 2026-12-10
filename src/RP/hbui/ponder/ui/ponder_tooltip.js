@@ -1,4 +1,4 @@
-// PonderTooltipHandler: hold the ponder key on any of Ponder's item tooltips.
+// 处理按住思索
 (function () {
   const P = window.Ponder, callbacks = new Set();
   const idOf = id => id.indexOf(":") < 0 ? "minecraft:" + id : id;
@@ -21,7 +21,7 @@
       return total + weight * (item.count == null ? 1 : item.count);
     }, 0);
   };
-  // Native item information over the scene's item components and the Bedrock baseline registry.
+  // 组合物品提示信息
   P.itemTooltipLines = function (item) {
     const stack = typeof item === "string" ? { id: item } : item, c = P.itemComponents(stack), data = P.vanilla.itemData || {};
     if (c["minecraft:hide_tooltip"]) return [];
@@ -180,13 +180,27 @@
     if (!lines.length) return;
     let border = null, progress = 0, tip = "";
     let barLineIndex = -1;
+    // 绘制按住进度
+    const highlightAction = text => {
+      const dark = P.color(0x555555), gray = P.color(0xaaaaaa);
+      const open = text.indexOf("["), close = open >= 0 ? text.indexOf("]", open + 1) : -1;
+      if (open < 0 || close <= open + 1) return [{ text, color: dark }];
+      const out = [];
+      out.push({ text: text.slice(0, open + 1), color: dark });
+      out.push({ text: text.slice(open + 1, close), color: gray });
+      out.push({ text: text.slice(close), color: dark });
+      return out;
+    };
     if (handler.enable && !previous && P.doScenesExistForId(item)) {
       handler.hover(item, mx, my);
       progress = Math.min(1, handler.progress.getValue(pt) * 8 / 7);
-      tip = P.translate("ponder.ui.hold_to_ponder", P.keyLabel("ponder"));
+      tip = P.input.mode === "touch" ? P.translate("ponder.ui.touch_ponder")
+        : P.translate("ponder.ui.hold_to_ponder", P.input.mode === "gamepad" ? "Y / △" : P.keyLabel("ponder"));
       const entry = handler.subject
         ? [P.translate("ponder.ui.subject"), P.color(0x55ff55)]
-        : [progress > 0 ? "|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|"))) : tip, P.color(0x555555)];
+        : progress > 0
+          ? ["|".repeat(Math.floor(P.textWidth(tip) / P.textWidth("|"))), P.color(0x555555)]
+          : [tip, P.color(0x555555), highlightAction(tip)];
       barLineIndex = lines.length < 2 ? lines.length : 1;
       lines.splice(barLineIndex, 0, entry);
       if (progress > 0 && !handler.subject) {

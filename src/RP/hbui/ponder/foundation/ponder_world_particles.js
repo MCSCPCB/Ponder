@@ -1,10 +1,9 @@
-// PonderWorldParticles and scene particle factories. Particles move in scene space and face
-// the screen; vanilla motion and sprite selection follow the Java Ponder client.
+// 创建场景粒子
 (function () {
   const P = window.Ponder, M = P.Mat;
   const SHEET = "pack://textures/particle/particles.png?filtering=point";
 
-  // Particle: a 0.2 block box standing on (x, y, z).
+  // 生成粒子包围盒
   class Particle {
     constructor(world, x, y, z, xSpeed, ySpeed, zSpeed) {
       this.world = world;
@@ -20,7 +19,7 @@
       this.hasPhysics = true;
       this.onGround = false;
       this.removed = false;
-      // SingleQuadParticle
+      // 定义单面片粒子
       this.quadSize = 0.1 * (Math.random() * 0.5 + 0.5) * 2;
       let xd = xSpeed + (Math.random() * 2 - 1) * 0.4, yd = ySpeed + (Math.random() * 2 - 1) * 0.4, zd = zSpeed + (Math.random() * 2 - 1) * 0.4;
       const f = (Math.random() + Math.random() + 1) * 0.15, d = Math.sqrt(xd * xd + yd * yd + zd * zd);
@@ -39,7 +38,7 @@
       if (this.stoppedByCollision) return;
       const x0 = x, y0 = y, z0 = z;
       if (this.hasPhysics && (x !== 0 || y !== 0 || z !== 0) && x * x + y * y + z * z < 10000) {
-        // Entity.collideBoundingBox: Y first, then the smaller of X and Z last.
+        // 按轴处理粒子碰撞
         const box = this.box();
         y = clip(this.world, box, 1, y); box[0][1] += y; box[1][1] += y;
         const xFirst = Math.abs(x) >= Math.abs(z);
@@ -62,7 +61,7 @@
     position(pt) { return [P.lerp(pt, this.xo, this.x), P.lerp(pt, this.yo, this.y), P.lerp(pt, this.zo, this.z)]; }
   }
 
-  // How far a box can move by `d` along `axis` before entering a block.
+  // 计算无碰撞移动距离
   function clip(world, box, axis, d) {
     if (d === 0) return d;
     const lo = box[0].slice(), hi = box[1].slice();
@@ -79,7 +78,7 @@
     return d;
   }
   P.collide = clip;
-  // DustParticleBase: sprites generic_7..generic_0 (row 0 of particles.png, 8 px each) by age.
+  // 按年龄选择尘埃纹理
   class DustParticle extends Particle {
     constructor(world, x, y, z, xSpeed, ySpeed, zSpeed, color, scale) {
       super(world, x, y, z, xSpeed, ySpeed, zSpeed);
@@ -96,12 +95,11 @@
     sprite() { const frame = 7 - P.int(this.age * 7 / this.lifetime); return { src: SHEET, u: frame * 8, v: 0, size: 8, texSize: 128 }; }
   }
 
-  // TerrainParticle: a random 4x4 pixel piece of the block's texture, falling.
+  // 生成方块碎片粒子
   class TerrainParticle extends Particle {
     constructor(world, x, y, z, xSpeed, ySpeed, zSpeed, block) {
       super(world, x, y, z, xSpeed, ySpeed, zSpeed);
-      // The face's texture with the tint the block gives it (leaves: plains' foliage); an
-      // overlay's (grass_side) is the image under it, untinted.
+      // 选择粒子纹理和染色
       const model = P.blockModel(block), face = model.faces && model.faces.north || model.quads && model.quads.length && model.quads[0].look.tex.url;
       const tex = P.textureAt(face);
       const tint = model.tint || (tex && !tex.under && tex.tint) || [1, 1, 1];
@@ -115,13 +113,11 @@
     sprite() { return { src: this.texture, u: this.uo * 4, v: this.vo * 4, size: 4, texSize: 16 }; }
   }
 
-  // ParticleOptions: what world.addParticle makes. A plugin's own particle subclasses P.Particle
-  // with sprite() (and getQuadSize(pt) if its size changes) and is wrapped the same way:
-  //   { make: (world, x, y, z, xSpeed, ySpeed, zSpeed) => new MyParticle(world, x, y, z, ...) }
+  // 包装粒子工厂
   P.dust = (color, scale) => ({ make: (w, x, y, z, mx, my, mz) => new DustParticle(w, x, y, z, mx, my, mz, P.rgb(color), scale == null ? 1 : P.clamp(scale, 0.01, 4)) });
   P.blockParticle = block => ({ make: (w, x, y, z, mx, my, mz) => new TerrainParticle(w, x, y, z, mx, my, mz, block) });
 
-  // SmokeParticle uses the generic fading sprite set.
+  // 选择烟雾渐隐纹理
   class SmokeParticle extends Particle {
     constructor(world, x, y, z, mx, my, mz, scale) {
       super(world, x, y, z, mx, my, mz);
@@ -194,7 +190,7 @@
   P.ParticleTypes.CAMPFIRE_SIGNAL_SMOKE = { make: (...args) => new CampfireSmokeParticle(...args, true) };
   P.itemParticle = item => ({ make: (...args) => new ItemParticle(...args, item) });
 
-  // SpriteSet.get(age, lifetime) includes the final frame at the end of the lifetime.
+  // 按生命周期选择纹理帧
   function sprite(name, age, lifetime) {
     const frames = P.vanilla.client && P.vanilla.client.particles && P.vanilla.client.particles[name];
     if (!frames || !frames.length) return { src: "pack://textures/particle/particles.png?filtering=point", u: 0, v: 0, size: 8, texSize: 128 };
@@ -397,7 +393,7 @@
       this.particles.forEach(p => p.tick());
       this.particles = this.particles.filter(p => !p.removed);
       if (!this.queue.length) return;
-      // EvictingQueue.create(16384)
+      // 限制粒子队列容量
       this.particles = this.particles.concat(this.queue).slice(-16384);
       this.queue = [];
     }
@@ -408,9 +404,9 @@
   P.DustParticle = DustParticle;
   P.TerrainParticle = TerrainParticle;
 
-  // Screen-facing squares in the depth order of the scene's blocks.
+  // 按深度排列粒子
   P.particleItems = function (scene, pt) {
-    const m = scene.transform.matrix(pt), blockPx = 30 * scene.scaleFactor;
+    const m = scene.transform.matrix(pt), blockPx = 30 * scene.transform.renderScale();
     return scene.world.particles.particles.map(p => {
       const c = p.position(pt), s = M.apply(m, c[0], c[1], c[2]);
       return { depth: s[2], draw: d => {

@@ -1,15 +1,13 @@
-// catnip's GUI helpers (UIRenderHelper, BoxElement) and PonderUI.renderSpeechBox, drawn
-// with a DrawList `d`. Numbers and colours are Java's.
+// 提供界面绘制函数
 (function () {
   const P = window.Ponder;
   P.WIDGETS = "/hbui/ponder/assets/widgets.png";
-  // PonderGuiTextures: 16x16 icons in widgets.png at (column, row).
+  // 定义图标位置
   P.Icons = { LEFT: [0, 2], CLOSE: [1, 2], RIGHT: [2, 2], IDENTIFY: [3, 2], REPLAY: [4, 2], USER_MODE: [5, 2],
     SLOW_MODE: [6, 2], DISABLE: [8, 3], LMB: [0, 4], SCROLL: [1, 4], RMB: [2, 4] };
   P.drawIcon = (d, icon, x, y, alpha) => d.sprite(P.WIDGETS, icon[0] * 16, icon[1] * 16, 16, 16, 256, 256, x, y, 16, 16, alpha);
 
-  // UIRenderHelper.streak: a band `breadth` wide, `length` long from (x, y) in direction `angle`
-  // (0 = right, 180 = left), fading 0.625 -> 0.5 -> 0.0625 -> 0 at 0, 50, 75 and 100 %.
+  // 绘制渐隐装饰条
   P.streak = function (d, angle, x, y, breadth, length, color) {
     if (length <= 0) return;
     const c = color || P.C.STREAK, half = P.int(breadth / 2);
@@ -20,8 +18,7 @@
       `background-image:linear-gradient(90deg,${a(0.625)} 0%,${a(0.5)} ${s1}%,${a(0.5)} ${s1}%,${a(0.0625)} ${s2}%,${a(0.0625)} ${s2}%,${a(0)} 100%)`);
   };
 
-  // BoxElement: flat background with notched corners and a 1 px gradient border,
-  // `offset` (borderOffset, default 2) outside the w x h content at (x, y).
+  // 绘制渐变边框
   P.boxElement = function (d, x, y, w, h, background, border, alpha, offset) {
     const f = offset === undefined ? 2 : offset, al = alpha === undefined ? 1 : alpha;
     const c1 = P.scaleAlpha(background, al), c2 = P.scaleAlpha(border[0], al), c3 = P.scaleAlpha(border[1], al);
@@ -37,8 +34,7 @@
     d.gradient(ix1 - 1, iy0 + 1, ix1, iy1 - 1, c2, c3);
   };
 
-  // UIRenderHelper.breadcrumbArrow: a chevron from (x - indent, y), `width` long (negative
-  // points left), coloured c1 -> c2 along its length.
+  // 绘制导航箭头
   P.breadcrumbArrow = function (d, x, y, width, height, indent, c1, c2) {
     const xs = [0, indent, width, indent + width];
     const ai = Math.abs(indent), aw = Math.abs(width);
@@ -50,7 +46,7 @@
     d.polygon(x - indent + lo, y, span, height, pts.map(p => [p[0] - lo, p[1]]), stops);
   };
 
-  // widgets.png SPEECH_TOOLTIP_BACKGROUND (black funnel) and _COLOR (tinted V), 8x8, pointing down.
+  // 定义气泡箭头
   const DIVOT_BG = ["########", "########", "########", "########", ".######.", "..####..", "...##...", "........"];
   const DIVOT_V = ["........", "........", "W......W", ".W....W.", "..W..W..", "...WW...", "........", "........"];
   function divot(d, x, y, rotation, tint) {
@@ -61,7 +57,7 @@
       if (DIVOT_V[py][px] === "W") d.fill(x + p[0], y + p[1], x + p[0] + 1, y + p[1] + 1, tint);
     }
   }
-  // PonderUI.renderSpeechBox. Returns the box's top-left.
+  // 绘制气泡文字框
   P.speechBox = function (d, x, y, w, h, highlighted, pointing) {
     const size = 8, distance = 1, radius = size / 2;
     const border = highlighted ? P.C.BUTTON_HOVER : P.C.IDLE;
@@ -75,6 +71,6 @@
     return [bx, by];
   };
 
-  // Menu background behind every Ponder screen (Screen.renderBackground over the game).
-  P.menuBackground = d => d.fill(0, 0, P.view.width, P.view.height, [16, 16, 16, 150]);
+  // 绘制共用背景
+  P.menuBackground = d => d.gradient(0, 0, P.view.width, P.view.height, [16, 16, 16, 0xc0], [16, 16, 16, 0xd0]);
 })();

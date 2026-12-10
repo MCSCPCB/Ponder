@@ -1,5 +1,4 @@
-// Live block entity parts share modelCube and DrawList with beds, banners and entities.
-// Static block parts remain Scaffold's; the moving parts replace those in the same block.
+// 绘制方块动态部件
 (function () {
   const P = window.Ponder, M = P.Mat;
   const turns = { south: 0, west: 90, north: 180, east: 270 }, facing = { 2: "north", 3: "south", 4: "west", 5: "east" };
@@ -17,8 +16,7 @@
     const double = pair instanceof P.ChestBlockEntity && P.blockId(pair.getBlockState()) === P.blockId(block) && !ender;
     const material = look(ender ? textures.ender : double ? trapped ? textures.trappedDouble : textures.double : trapped ? textures.trapped : textures.normal);
     let m = turn(M.id(), block);
-    // A double skin is 30 pixels wide. Each block keeps only its own half of that model,
-    // including when a storyboard reveals the two blocks in different sections.
+    // 裁分双箱模型
     let half = 0;
     if (double) {
       const local = M.apply(M.invert(m), 0.5 + pair.pos.x - entity.pos.x, 0.5, 0.5 + pair.pos.z - entity.pos.z);
@@ -27,8 +25,7 @@
     }
     const open = Math.max(entity.getOpenNess(pt), double ? pair.getOpenNess(pt) : 0), angle = -(1 - Math.pow(1 - open, 3)) * Math.PI / 2;
     const quads = [], width = double ? 30 : 14;
-    // Chest parts are authored Y-up. The shared Java cube layout is Y-down: swap
-    // the two horizontal atlas tiles so an open chest shows its dark interior.
+    // 交换箱体上下纹理
     const chestBox = (pos, rotation, origin, size, uv) => {
       const [w, h, d] = size, [u, v] = uv;
       const rects = {
@@ -42,7 +39,7 @@
     chestBox([0, 9, 1], [angle, 0, 0], [1, 0, 0], [width, 5, 14], [0, 0]);
     chestBox([0, 9, 1], [angle, 0, 0], [double ? 15 : 7, -2, 14], [2, 4, 1], [0, 0]);
     if (!double) return quads;
-    // The shared face clipping helper carries UVs with each cut.
+    // 裁剪面并保留纹理坐标
     return clipHalf(quads, turn(M.id(), block), half ? 0 : 1, half ? 1 : -1);
   }
   function clipHalf(quads, transform, edge, sign) {
@@ -101,12 +98,11 @@
     return out;
   }
 
-  // BookModel.setupAnim: both covers, page blocks, spine and the two turning leaves.
+  // 计算书本动画
   function book(out, m, time, open, flip1, flip2) {
     const a = (Math.sin(time * 0.02) * 0.1 + 1.25) * open, material = look(P.vanilla.blockEntities.book), x = Math.sin(a);
     const add = (pos, y, origin, size, uv) => box(out, m, pos, [0, y, 0], origin, size, uv, material);
-    // Covers and turning leaves are planes. Artificial thickness shifts their atlas
-    // rectangles across pixel boundaries and samples neighbouring cover/page texels.
+    // 用平面绘制书封和翻页
     add([0, 0, -1], Math.PI + a, [-6, -5, 0], [6, 10, 0], [0, 0]);
     add([0, 0, 1], -a, [0, -5, 0], [6, 10, 0], [16, 0]);
     add([0, 0, 0], Math.PI / 2, [-1, -5, 0], [2, 10, 0], [12, 0]);
@@ -170,8 +166,7 @@
     beamQuads(out, m, time, sections, src, inner, outer, y, scale);
     P.drawModelQuads(d, m, out, 1, size, null, null, time);
   }
-  // rendertype_end_portal: screen-projected texture matrices, one sky and sixteen additive
-  // layers. Orthographic projection makes each texture lookup affine over the face.
+  // 绘制末地传送门表面
   const PORTAL_COLORS = [[0.022087, 0.098399, 0.110818], [0.011892, 0.095924, 0.089485], [0.027636, 0.101689, 0.100326], [0.046564, 0.109883, 0.114838],
     [0.064901, 0.117696, 0.097189], [0.063761, 0.086895, 0.123646], [0.084817, 0.111994, 0.166380], [0.097489, 0.154120, 0.091064],
     [0.106152, 0.131144, 0.195191], [0.097721, 0.110188, 0.187229], [0.133516, 0.138278, 0.148582], [0.070006, 0.243332, 0.235792],
@@ -254,8 +249,7 @@
         const axis = normal.findIndex(v => v !== 0), sign = normal[axis];
         quads = [];
         model.quads.forEach(q => {
-          // The short head cuts half a block off the rod's trailing end. UVs stay at
-          // their original positions on that rod instead of stretching its texture.
+          // 截短活塞杆尾部
           const r = q.region, points = [q.o, q.u, q.u.map((v, i) => v + q.v[i] - q.o[i]), q.v], uv = q.uvs || [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]];
           const output = [], tex = [], distance = p => sign > 0 ? p[axis] - 0.25 : 0.75 - p[axis];
           let p = points[points.length - 1], a = distance(p), at = uv[uv.length - 1];
@@ -323,7 +317,7 @@
       beamQuads(out, m, entity.world.gameTime + pt, entity.getBeamSections(), texture(P.vanilla.blockEntities.beam).url, 0.2, 0.25, 0, 1);
       draw(out); return true;
     }
-    // These add a live layer to the static block model.
+    // 叠加动态模型部件
     if (!(entity instanceof P.SignBlockEntity || entity instanceof P.CampfireBlockEntity || entity instanceof P.SpawnerBlockEntity || entity instanceof P.VaultBlockEntity || entity instanceof P.BrushableBlockEntity)) return false;
     if (visibleQuads) draw(visibleQuads);
     else P.drawBlockCube(d, M.translate(m, 0.5, 0.5, 0.5), block, size / P.view.cssPerGui);
@@ -369,7 +363,7 @@
     return true;
   };
 
-  // BlockEntityWithoutLevelRenderer: item components supply the model's colour and contents.
+  // 按物品组件绘制模型
   const itemEntities = new Map();
   P.blockEntityItem = function (stack) {
     const id = typeof stack === "string" ? stack : stack.id, name = id.replace(/^minecraft:/, "");

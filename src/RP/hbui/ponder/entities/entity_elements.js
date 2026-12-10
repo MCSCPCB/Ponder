@@ -1,16 +1,14 @@
-// ParrotElementImpl and MinecartElementImpl with ParrotPose: Ponder's own entities, a parrot
-// (createBirb) and a minecart (createCart), built directly from Java's ParrotModel and
-// MinecartModel parts over Bedrock's vanilla entity textures (no generic mob engine).
+// 生成鹦鹉和矿车模型
 (function () {
   const P = window.Ponder, M = P.Mat;
-  P.ponderTicks = 0; // PonderUI.ponderTicks
+  P.ponderTicks = 0; // 记录场景逻辑刻
 
   const wrapDegrees = d => { d %= 360; if (d >= 180) d -= 180 * 2; if (d < -180) d += 360; return d; };
   const angleLerp = (t, a, b) => a + t * wrapDegrees(b - a);
   P.wrapDegrees = wrapDegrees;
   P.angleLerp = angleLerp;
 
-  // Parrot textures (32x32, exact Java/Bedrock layout). Blue is omitted by Java's random pick.
+  // 保存可选鹦鹉纹理
   const PARROT_SKINS = [
     "pack://textures/entity/parrot/parrot_red_blue.png?filtering=point",
     "pack://textures/entity/parrot/parrot_blue.png?filtering=point",
@@ -21,9 +19,7 @@
   const PARROT_RANDOM_VARIANTS = [0, 2, 3, 4];
   const MINECART_TEX = { url: "pack://textures/entity/minecart.png?filtering=point", w: 64, h: 32, frames: 1, alpha: 1 };
 
-  P.entityPreparation = () => ({ jobs: [], faces: 0 });
-
-  // Lightweight parrot state (no AI; driven by ParrotPose / scene instructions).
+  // 保存鹦鹉状态
   class ParrotState extends P.PonderEntity {
     constructor(world) {
       super(world, 0, 0, 0);
@@ -78,14 +74,13 @@
   P.ParrotPose = ParrotPose;
   P.makeParrotPose = p => (typeof p === "function" ? (p === ParrotPose || p.prototype instanceof ParrotPose ? new p() : p()) : p);
 
-  // Java ParrotModel (32x32 texture, Y-down model coordinates scaled by 1/16, origin at y = 24 px).
+  // 生成鹦鹉模型
   function buildParrotQuads(e, pt) {
     const tex = { url: PARROT_SKINS[e.variant] || PARROT_SKINS[0], w: 32, h: 32, frames: 1, alpha: 1 };
     const look = { tex, dim: true, solid: true };
     const featherLook = { tex, dim: true, solid: false, twoSided: true };
     const quads = [];
-    // Java LivingEntityRenderer: rotY(180), scale(-1, -1, 1), translate(0, -1.501, 0).
-    // Combined with rotY(yRot) from ParrotElement, beak (-Z in model) points to +Z when yRot=0.
+    // 对齐鹦鹉模型朝向和位置
     const root = M.translate(M.scale(M.rotY(M.id(), 180), -1, -1, 1), 0, -1.501, 0);
     const time = e.tickCount + pt;
     const flapVal = P.lerp(pt, e.oFlap, e.flap), flapSpd = P.lerp(pt, e.oFlapSpeed, e.flapSpeed);
@@ -124,14 +119,14 @@
       cubes.forEach(c => P.modelCube(quads, partM, c[0], c[1], c[2], c[3], c[4], c[5], c[6], mat || look, c[7]));
     };
 
-    // Body
+    // 绘制鹦鹉身体
     addPart(bodyX, bodyY, bodyZ, bodyXRot, 0, 0, [[-1.5, 0, -1.5, 3, 6, 3, [2, 8]]]);
-    // Tail
+    // 绘制鹦鹉尾部
     addPart(bodyX, bodyY + 4.57, bodyZ + 4.2, tailXRot, 0, 0, [[-1.5, -1, -1, 3, 4, 1, [22, 1]]]);
-    // Left & Right wings
+    // 绘制鹦鹉翅膀
     addPart(bodyX + 1.5, bodyY + 0.44, bodyZ + 0.24, -0.6981, -Math.PI, -wingZ, [[-0.5, 0, -1.5, 1, 5, 3, [19, 8]]]);
     addPart(bodyX - 1.5, bodyY + 0.44, bodyZ + 0.24, -0.6981, -Math.PI, wingZ, [[-0.5, 0, -1.5, 1, 5, 3, [19, 8]]]);
-    // Head + forehead + beak + crest feather
+    // 绘制鹦鹉头部
     const headM = P.modelPart(root, headX, headY, headZ, headPitch, 0, headRoll);
     P.modelCube(quads, headM, -1, -1.5, -1, 2, 3, 2, [2, 2], look);
     P.modelCube(quads, headM, -1, -2.5, -3, 2, 1, 4, [10, 0], look);
@@ -139,7 +134,7 @@
     P.modelCube(quads, headM, -0.5, -1.5, -2.9, 1, 1.7, 1, [16, 7], look);
     const featherM = M.rotX(M.translate(headM, 0, -2.5, 0), -0.2214 * 180 / Math.PI);
     P.modelCube(quads, featherM, 0, -4, -2, 0, 5, 4, null, featherLook, { west: [2, 22, 6, 27] });
-    // Legs
+    // 绘制鹦鹉双腿
     addPart(bodyX + 1.0, legY, legZ, legXRot, 0, 0, [[-0.5, 0, -0.5, 1, 2, 1, [14, 18]]]);
     addPart(bodyX - 1.0, legY, legZ, legXRot, 0, 0, [[-0.5, 0, -0.5, 1, 2, 1, [14, 18]]]);
 
@@ -175,7 +170,7 @@
       this.entity.yRot = this.entity.yRotO = 180;
       this.entity.xOld = this.entity.yOld = this.entity.zOld = 0;
     }
-    prepare() { PARROT_SKINS.forEach(P.preloadTexture); }
+    prepare() { PARROT_RANDOM_VARIANTS.forEach(variant => P.preloadTexture(PARROT_SKINS[variant])); }
     tick(scene) {
       super.tick(scene);
       if (!this.entity) this.create(scene.world);
@@ -216,7 +211,7 @@
     }
   }
 
-  // ---- MinecartElement (Java MinecartModel: 5 boards, 64x32 texture, plus optional carried block) ----
+  // 生成矿车和载荷模型
   const CONTENTS = {
     "minecraft:chest_minecart": ["minecraft:chest", 8], "minecraft:hopper_minecart": ["minecraft:hopper", 1],
     "minecraft:tnt_minecart": ["minecraft:tnt", 8], "minecraft:command_block_minecart": ["minecraft:command_block", 8],
@@ -258,10 +253,13 @@
       this.location = [location[0], location[1] + 1 / 16, location[2]];
       if (typeof factory === "string") {
         const type = factory;
+        this.factoryType = type;
         this.factory = (w, x, y, z) => new MinecartState(w, type, x, y, z);
       } else if (typeof factory === "function") {
+        this.factoryType = null;
         this.factory = factory;
       } else {
+        this.factoryType = "minecraft:minecart";
         this.factory = (w, x, y, z) => new MinecartState(w, "minecraft:minecart", x, y, z);
       }
       this.rotation = P.angular().startWithValue(rotation);
@@ -275,10 +273,10 @@
     create(world) { this.entity = this.factory(world, 0, 0, 0); }
     prepare() {
       P.preloadTexture(MINECART_TEX.url);
+      const contents = CONTENTS[this.factoryType];
+      if (!contents) return;
       const d = { texturedQuad: P.preloadTexture, texturedQuadMap: P.preloadTexture };
-      Object.values(CONTENTS).forEach(contents => {
-        for (const sign of [1, -1]) P.drawBlockCube(d, M.rotY(M.rotX(M.id(), sign * 35), sign === 1 ? 45 : 225), contents[0], 16);
-      });
+      for (const sign of [1, -1]) P.drawBlockCube(d, M.rotY(M.rotX(M.id(), sign * 35), sign === 1 ? 45 : 225), contents[0], 16);
     }
     tick(scene) {
       super.tick(scene);
@@ -310,14 +308,24 @@
       const size = Math.max(16, Math.round(blockPx * P.view.cssPerGui * 4));
       const quads = getMinecartQuads();
       const contents = e.displayBlock ? [e.displayBlock, e.displayOffset == null ? 8 : e.displayOffset] : CONTENTS[e.type];
-      const out = [{ depth: centre[2], draw: d => P.drawModelQuads(d, full, quads, f.light, size, null, null, 0) }];
+      let cargo = null;
       if (contents) {
         let b = M.translate(w, 0, 0.375, 0);
         b = M.rotY(M.translate(M.scale(b, 0.75, 0.75, 0.75), -0.5, (contents[1] - 8) / 16, 0.5), 90);
-        const c = M.translate(M.mul(f.m, b), 0.5, 0.5, 0.5), cPos = M.apply(c, 0, 0, 0);
-        out.push({ depth: cPos[2] + 0.01, draw: d => P.drawBlockCube(d, c, contents[0], blockPx * 0.75) });
+        cargo = M.translate(M.mul(f.m, b), 0.5, 0.5, 0.5);
       }
-      return out;
+      return [{ depth: centre[2], draw: d => {
+        if (!cargo) { P.drawModelQuads(d, full, quads, f.light, size, null, null, 0); return; }
+        // 排序车体和载荷面片
+        const faces = [], collector = {};
+        ["texturedQuad", "texturedQuadMap"].forEach(method => {
+          collector[method] = (...args) => faces.push({ method, args, depth: (args[2][2] + args[3][2]) / 2, order: faces.length });
+        });
+        P.drawModelQuads(collector, full, quads, f.light, size, null, null, 0);
+        P.drawBlockCube(collector, cargo, contents[0], blockPx * 0.75);
+        faces.sort((a, b) => a.depth - b.depth || a.order - b.order);
+        faces.forEach(face => d[face.method](...face.args));
+      } }];
     }
   }
 

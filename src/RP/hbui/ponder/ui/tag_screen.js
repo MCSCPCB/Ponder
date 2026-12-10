@@ -1,8 +1,8 @@
-// PonderTagScreen: a tag's items, its description, and a way into each item's scenes.
+// 显示分类详情
 (function () {
   const P = window.Ponder;
 
-  // LayoutHelper.centeredHorizontal
+  // 按行居中排列元素
   const centeredHorizontal = (P.centeredHorizontal = function (count, rows, w, h, spacing) {
     const per = Math.floor(count / rows), rowCounts = [];
     let diff = count - per * rows;
@@ -63,14 +63,14 @@
       d.begin();
       this.renderBackTrack(d, mx, my, pt);
       this.renderItems(d);
-      // Header
+      // 绘制分类标题
       const ox = W / 2 - 120, oy = H * 0.15 - 40, x = 59, y = 31, streakH = 35;
       P.streak(d, 0, ox + x - 4, oy + y - 12 + P.int(streakH / 2), streakH, 240);
       P.boxElement(d, ox + 21, oy + 21, 30, 30, P.C.BACKGROUND_FLAT, P.C.IDLE);
       d.text(P.translate("ponder.ui.pondering_tag"), ox + x, oy + y - 6, P.C.TEXT_DARKER, false);
       d.text(this.tag.title, ox + x, oy + y + 8, P.C.TEXT, false);
       P.renderTag(d, this.tag, ox + 23, oy + 23, 1, 1.66);
-      // Description
+      // 绘制分类描述
       const w = P.int(W * 0.45), dx = P.int((W - w) / 2), dy = this.itemsY() - 10 + Math.max(this.itemArea.h, 48);
       const desc = this.tag.description, lines = P.splitLines(desc, w);
       P.boxElement(d, dx - 3, dy - 3, w + 6, lines.length * 9 + 6, P.C.BACKGROUND_FLAT, P.C.IDLE);
@@ -83,10 +83,10 @@
     renderItems(d) {
       if (!this.items.length) return;
       const x = P.int(this.width * 0.5), y = this.itemsY(), a = this.itemArea, title = P.translate("ponder.ui.associated"), sw = P.textWidth(title);
-      // The streaks are drawn last in Java but 200 behind the label (z), so first here.
+      // 先绘制文字下方装饰
       P.streak(d, 0, x, y, a.h + 10, P.int(a.w / 2) + 75);
       P.streak(d, 180, x, y, a.h + 10, P.int(a.w / 2) + 75);
-      // windowWidth is 0 on this screen, so the label box is centred on x.
+      // 居中物品标签框
       P.boxElement(d, x - sw / 2 - 5, y + a.y - 21, sw + 10, 10, P.C.BACKGROUND_FLAT, P.C.IDLE);
       d.centeredText(title, x, y + a.y - 20, P.C.TEXT, true);
     }

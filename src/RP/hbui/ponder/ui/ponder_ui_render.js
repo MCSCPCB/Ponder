@@ -1,4 +1,4 @@
-// PonderUI drawing: renderVisibleScenes, renderWidgets and their parts, in Java's order.
+// 绘制思索页面
 (function () {
   const P = window.Ponder, UI = P.PonderUI.prototype;
 
@@ -33,7 +33,7 @@
     scene.transform.updateScreenParams(this.width, this.height, slide);
     P.renderWorldSections(d, scene, pt);
     P.renderSelection(d, scene);
-    scene.outliner.render(d, scene.transform.matrix(pt), pt, 30 * scene.scaleFactor);
+    scene.outliner.render(d, scene.transform.matrix(pt), pt, 30 * scene.transform.renderScale());
     P.renderPlateEffects(d, scene, pt, this.finishingFlash.getValue(pt));
   };
 
@@ -46,7 +46,7 @@
       if (noWidgetsHovered && my < this.height - 80) {
         const white = P.color(0xffffffff, true);
         if (!this.hoveredTooltipItem) {
-          // Java re-wraps the lines as plain literals, so their GRAY/WHITE styles are lost.
+          // 统一提示文本样式
           const text = P.translate("ponder.ui.identify_mode", P.keyLabel("identify"));
           P.tooltip(d, mx, my, P.splitLines(text, P.int(this.width / 3)).map(l => [l, white]), 9999);
         } else P.itemTooltip(d, mx, my, this.hoveredTooltipItem, pt, this.renderingPrevious);
@@ -61,19 +61,19 @@
     if (this.index === this.scenes.length - 1 || (this.index === this.scenes.length - 2 && lazy > this.index)) this.right.fade.startWithValue(this.scenes.length - lazy - 1);
     if (scene.finished) this.right.flashOn();
     else { this.right.dim(); this.nextUp.updateChaseTarget(0); }
-    // Arrows behind the main widgets
+    // 绘制控件下方箭头
     const base = P.C.NAV_ARROW[0], c1 = P.withAlpha(base, 0x40), c2 = P.withAlpha(base, 0x20), c3 = P.withAlpha(base, 0x10);
     const W = this.width, H = this.height;
     P.breadcrumbArrow(d, W / 2 - 20, H - 51, 20, 20, 5, c1, c2);
     P.breadcrumbArrow(d, W / 2 + 20, H - 51, -20, 20, -5, c1, c2);
     P.breadcrumbArrow(d, W / 2 - 90, H - 51, 70, 20, 5, c1, c3);
     P.breadcrumbArrow(d, W / 2 + 90, H - 51, -70, 20, -5, c1, c3);
-    // Tags
+    // 绘制分类按钮
     const highlightAll = scene.tags.indexOf("ponder:_all") >= 0;
     this.tagButtons.forEach((button, i) => {
       const tag = this.tags[i], chase = this.tagFades[i];
       chase.updateChaseTarget(button.isMouseOver(mx, my) ? 1 : 0);
-      chase.tickChaser(); // per frame, as in Java
+      chase.tickChaser(); // 更新按钮淡入
       if (highlightAll || scene.tags.indexOf(tag.id) >= 0) button.flashOn(); else button.dim();
       const x = button.x + button.width + 4, y = button.y - 2 + 5 * (1 - fade), w = 200 * chase.getValue(pt);
       P.streak(d, 0, x, y + 12, 26, P.int(w));
@@ -130,13 +130,13 @@
       sy === 1 ? d.text(l, tx, ty + 9 * i, P.withAlpha(P.C.TEXT, Math.max(5, P.int(255 * alpha))), false)
         : d.flippedText(l, tx, ty + 9 * i, P.withAlpha(P.C.TEXT, Math.max(5, P.int(255 * alpha))), sy, pivot));
     if (this.scenes.length === 1 || abs < 0.01) { draw(title, fade, 1); return; }
-    // The titles roll over a horizontal axis 6 px below the line while scenes switch.
+    // 滚动场景标题
     const pivot = ty + 6;
     draw(otherTitle, abs, Math.cos((indexDiff * -90 + P.signum(indexDiff) * 90) * Math.PI / 180), pivot);
     draw(title, 1 - abs, Math.cos(indexDiff * -90 * Math.PI / 180), pivot);
   };
 
-  // GuiGraphics.renderComponentTooltip: lines wrapped to `maxW`, 12 px right of and above the mouse.
+  // 绘制换行提示框
   P.tooltip = function (d, mx, my, lines, maxW, border) {
     const wrapped = [];
     maxW = Math.min(maxW, P.view.width - 24);

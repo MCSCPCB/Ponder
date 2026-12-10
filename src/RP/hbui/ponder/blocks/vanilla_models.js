@@ -1,25 +1,17 @@
-// Vanilla's blocks that are not a plain cube: levers, buttons, pistons, repeaters, stairs,
-// fences... Their shapes are Scaffold's (github.com/EvilSlimeLabs/Scaffold), which tools/adapter
-// puts into vanilla_blocks.json ("shapes", with Scaffold's licence beside it). A shape family has
-// forms, each a few cubes in a .geo.json's frame (blocks from the cell's low corner, x mirrored,
-// the block at rest facing north), and rules: which form a block's states pick, which state turns
-// it (Minecraft's angles, shapes.rotations) and which entry of a texture list its faces read. A
-// face reads what the block declares for it in blocks.json, unless it names a slot (what the
-// block declares for another face) or a file.
+// 生成非立方体模型
 (function () {
   const P = window.Ponder, M = P.Mat;
   const shapes = () => P.vanilla.shapes;
   const FACES = ["up", "down", "north", "south", "west", "east"];
 
-  // A state's value as Scaffold matches it: true and false as 1 and 0.
+  // 转换布尔状态
   const plain = v => (typeof v === "boolean" ? (v ? "1" : "0") : String(v));
   const matches = (states, when) => Object.keys(when).every(s => {
     if (!(s in states)) return false;
     const wanted = Array.isArray(when[s]) ? when[s] : [when[s]];
     return wanted.some(w => plain(w) === plain(states[s]));
   });
-  // The form drawn: the first of "<mounting>-<value>", "<value>", "<mounting>" and "default" the
-  // family has, the mounting from the first `pick` rule that matches, the value from `data`.
+  // 选择模型形态
   function formOf(family, states, nbt) {
     const pick = (family.pick || []).filter(r => matches(states, r.when))[0];
     const mount = pick ? pick.form : "default", data = family.data || {};
@@ -30,12 +22,12 @@
     if (joined.length) value = joined.join("-");
     return [mount + "-" + value, value, mount].filter(n => n in family.forms)[0] || "default";
   }
-  // The value of the state the block turns by: the first `turn_by` rule whose state it has.
+  // 查询旋转状态
   function turnOf(family, states) {
     const rule = (family.turn_by || []).filter(r => r.state && r.state in states && matches(states, r.when || {}))[0];
     return rule ? plain(states[rule.state]) : null;
   }
-  // Which entry of a texture list the faces read (`texture_by`), or null.
+  // 查询纹理索引
   function textureIndexOf(family, states) {
     const r = family.texture_by;
     if (!r) return null;
@@ -47,8 +39,7 @@
     const v = plain(states[r.state]);
     return r.values ? (r.values[v] != null ? r.values[v] : null) : parseInt(v, 10);
   }
-  // Which entry of a list several blocks share is this block's, by its name: the longest leading
-  // part of the id that names exactly one entry (oak doors read the oak door's). Else the first.
+  // 按名称前缀匹配纹理
   function namedEntry(name, list) {
     const parts = name.split("_"), files = list.map(e => (e ? e.split("/").pop() : ""));
     for (let end = parts.length; end > 0; end--) {
@@ -59,8 +50,7 @@
     }
     return 0;
   }
-  // The texture path a face reads, or null: its own file; else what the block declares for the
-  // face (or for the slot it names), the entry of that list its state, or else its name, picks.
+  // 解析面纹理路径
   function facePath(name, face, texture, index) {
     if (texture && texture.texture) return texture.texture;
     const declared = shapes().faces[name];
@@ -72,8 +62,7 @@
   }
 
   const isWhole = c => c.size.every(v => v === 1) && c.offset.every(v => v === 0);
-  // A turn as a .geo.json bone makes it about `pivot` (cell space): about z, then y, then x, and x
-  // and y the other way since the frame is x mirrored.
+  // 应用镜像骨骼旋转
   function bone(m, pivot, r) {
     if (!r || !r.some(Boolean)) return m;
     m = M.translate(m, pivot[0], pivot[1], pivot[2]);
@@ -81,9 +70,7 @@
     return M.translate(m, -pivot[0], -pivot[1], -pivot[2]);
   }
 
-  // The model of a vanilla block with a shape, or null for one drawn as a plain cube (a whole
-  // cube that nothing turns, re-textures or picks a texture for keeps blocks.json's inventory
-  // look). shape "model", as an add-on's (block_models.js).
+  // 查询原版异形模型
   const cache = new Map();
   P.vanillaShapeModel = function (block) {
     const name = P.blockId(block).replace(/^minecraft:/, ""), family = shapes().blocks[name];
@@ -103,7 +90,7 @@
     const turned = !!angles && angles.some(Boolean), index = textureIndexOf(family, states);
     const only = form.cubes.length === 1 && form.cubes[0];
     if (only && isWhole(only) && !turned && index == null && FACES.every(f => !only.faces[f] || !only.faces[f].texture)) return null;
-    // Minecraft's angles about the form's centre, as the bone Scaffold writes would turn.
+    // 应用方块朝向旋转
     const m = turned ? bone(M.id(), [1 - form.center[0], form.center[1], form.center[2]], [angles[0], -angles[1], -angles[2]]) : M.id();
     const tint = id === "minecraft:redstone_wire" ? P.wireColor(states.redstone_signal || 0) : null;
     const quads = [], boxes = [];
@@ -116,8 +103,7 @@
         const f = c.faces[face], tex = f.texture || null, p = facePath(name, face, tex, index), entry = p && P.vanilla.textures[p];
         if (!entry) return;
         let u0 = f.uv[0], v0 = f.uv[1], u1 = u0 + f.size[0], v1 = v0 + f.size[1];
-        // Glass needs its complete border. The core's texture has a white one-pixel
-        // perimeter outside the cyan artwork; keep that perimeter out of the model.
+        // 裁去信标核心白边
         const beaconGlass = name === "beacon" && tex && tex.slot === "north";
         if (beaconGlass) { u0 = v0 = 0; u1 = v1 = 1; }
         else if (name === "beacon" && tex && tex.slot === "up") { u0 = v0 = 1 / 16; u1 = v1 = 15 / 16; }
@@ -133,15 +119,12 @@
     return { id, shape: "model", quads, boxes, faces, tint, full: whole, opaque: whole && !P.isTransparent(name) };
   }
 
-  // Redstone dust's joins. Bedrock keeps none before 26.60 (redstone_<side> after), so they are
-  // worked out from the blocks round it, as the game does when it draws and with Scaffold's
-  // rules (shapes.dust): each side "none", "side" or "up", handed to the dust's family as the
-  // states scaffold:dust_<side>.
+  // 计算红石线连接状态
   const SIDES = { north: [0, 0, -1], east: [1, 0, 0], south: [0, 0, 1], west: [-1, 0, 0] };
   const OPPOSITE = { north: "south", south: "north", east: "west", west: "east", up: "down", down: "up" };
   const EVERY = ["north", "south", "east", "west", "up", "down"];
   const patterns = new Map();
-  // A block id against a shell pattern (* and ?), minecraft: optional on either.
+  // 匹配方块名称模式
   function named(pattern, id) {
     const test = p => {
       let re = patterns.get(p);
@@ -155,7 +138,7 @@
     return entries.some(e => (typeof e === "string" ? named(e, id)
       : named(e.block, id) && Object.keys(e.when || {}).every(s => s in states && e.when[s].some(v => plain(v) === plain(states[s])))));
   }
-  // The sides of a block that draw dust toward them.
+  // 判断红石可连接侧面
   function drawsToward(block) {
     const d = shapes().dust, id = P.blockId(block), states = P.blockStates(block);
     const rule = d.attract.filter(r => r.blocks.some(p => named(p, id)))[0];
@@ -175,7 +158,7 @@
   const solid = b => !!b && P.blockModel(b).full;
   const conductor = b => !!b && !listed(shapes().dust.not_conductors, b) && solid(b);
   const holdsDust = b => !!b && (conductor(b) || listed(shapes().dust.holds_dust, b));
-  // The dust at x, y, z of `world` with its joins as states, or any other block as it is.
+  // 补全红石线连接状态
   P.withDustJoins = function (world, x, y, z, block) {
     if (!block || !shapes().dust || !isDust(block)) return block;
     const states = P.blockStates(block), joins = {};

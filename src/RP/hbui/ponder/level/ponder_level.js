@@ -1,11 +1,9 @@
-// PonderScene, its world (PonderLevel, a block map restored on every begin) and the scene
-// transform (PonderScene.SceneTransform): an orthographic GUI projection, 30 * scale GUI
-// pixels per block, X -35° / Y 145° by default.
+// 管理场景世界和投影
 (function () {
   const P = window.Ponder;
   const key = (x, y, z) => x + "," + y + "," + z;
 
-  // Vec3 and BlockPos keep the renderer's indexed coordinates and the scene API's value methods.
+  // 提供坐标和向量操作
   class Vec3 {
     constructor(x, y, z) { this.x = x; this.y = y; this.z = z; }
     get 0() { return this.x; }
@@ -78,7 +76,7 @@
   }
   Object.assign(P, { Vec3, BlockPos, AABB, BoundingBox });
 
-  // Selection: a set of block positions.
+  // 定义方块选区
   class Selection {
     constructor(keys) { this.keys = keys || new Set(); }
     static box(x0, y0, z0, x1, y1, z1) {
@@ -102,7 +100,7 @@
       return max.reduce((n, v, i) => n * (v - min[i]), 1) === this.keys.size
         ? new P.ChasingAABBOutline(new AABB(min, max)) : new P.BlockClusterOutline(this);
     }
-    // Compound.getCenter: the mean of the blocks' corners, plus half a block.
+    // 计算选区中心
     getCenter() {
       const c = [0, 0, 0];
       if (!this.keys.size) return new Vec3(...c);
@@ -113,14 +111,14 @@
   P.Selection = Selection;
   P.blockKey = key;
 
-  // PonderLevel: blocks by position ("minecraft:stone" or { id, states }), restorable.
+  // 保存可恢复的方块
   class PonderWorld {
     constructor(size) {
-      this.size = size; // { x, y, z } from the schematic
+      this.size = size; // 保存结构尺寸
       this.blocks = new Map();
       this.blockEntities = new Map();
       this.backup = null;
-      this.breaking = new Map(); // blockBreakingProgressions: position key -> destroy stage 0..8
+      this.breaking = new Map(); // 保存方块破坏阶段
       this.particles = new P.PonderWorldParticles(this);
       this.entities = [];
       this.nextEntityId = 0;
@@ -148,7 +146,7 @@
       });
     }
     inside(x, y, z) { return x >= 0 && y >= 0 && z >= 0 && x < this.size.x && y < this.size.y && z < this.size.z; }
-    // PonderLevel.restoreBlocks: only positions the schematic held go back.
+    // 恢复结构方块
     restoreBlocks(selection) {
       selection.keys.forEach(k => { if (this.backup.has(k)) { this.blocks.set(k, this.backup.get(k)); this.blockEntities.delete(k); } });
       this.blockVersion++;
@@ -157,10 +155,10 @@
     restore() {
       this.blocks = new Map(this.backup); this.blockEntities.clear(); this.breaking.clear(); this.particles.clearEffects(); this.entities = [];
       this.blockVersion++;
-      // PonderLevel.restore: every plugin's onPonderLevelRestore runs after the world is rebuilt.
+      // 调用插件恢复回调
       P.plugins.forEach(p => { if (p.onPonderLevelRestore) p.onPonderLevelRestore(this); });
     }
-    // PonderLevel.tick: particles, then every entity; one below y -0.5 is discarded.
+    // 更新粒子和实体
     tick() {
       this.gameTime++;
       this.particles.tick();
@@ -173,8 +171,7 @@
     addFreshEntity(entity) { entity.id = this.nextEntityId++; this.entities.push(entity); return entity; }
     entityList() { return this.entities; }
     addParticle(data, x, y, z, mx, my, mz) { this.particles.addParticle(data.make(this, x, y, z, mx, my, mz)); }
-    // Level.addBlockDestroyEffects divides each box of the shape into at least two particles
-    // per axis, no more than a quarter block apart.
+    // 生成方块破坏粒子
     addBlockDestroyEffects(pos, block) {
       if (!block) return;
       const model = P.blockModel(block), bounds = P.blockBounds(model);
@@ -189,18 +186,18 @@
         }
       });
     }
-    // setBlockBreakingProgress: 0 clears it, otherwise the stage is damage - 1.
+    // 更新破坏纹理阶段
     setBlockBreakingProgress(x, y, z, damage) {
       if (damage === 0) this.breaking.delete(key(x, y, z));
       else this.breaking.set(key(x, y, z), damage - 1);
     }
-    // BoundingBox spans of the schematic.
+    // 计算结构包围盒
     getBounds() { return new BoundingBox([0, 0, 0], [this.size.x - 1, this.size.y - 1, this.size.z - 1]); }
     xSpan() { return this.size.x; }
   }
   P.PonderWorld = PonderWorld;
 
-  // 4x4 matrices, row-major, for PoseStack-style transforms (each step right-multiplies).
+  // 提供右乘变换矩阵
   const M = (P.Mat = {
     id: () => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
     mul: (a, b) => {
@@ -211,12 +208,12 @@
     },
     translate: (m, x, y, z) => M.mul(m, [1, 0, 0, x, 0, 1, 0, y, 0, 0, 1, z, 0, 0, 0, 1]),
     scale: (m, x, y, z) => M.mul(m, [x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]),
-    // Axis.XP / YP / ZP .rotationDegrees: right-handed rotation about +X / +Y / +Z.
+    // 生成坐标轴旋转矩阵
     rotX: (m, deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return M.mul(m, [1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1]); },
     rotY: (m, deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return M.mul(m, [c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1]); },
     rotZ: (m, deg) => { const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r); return M.mul(m, [c, -s, 0, 0, s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); },
     apply: (m, x, y, z) => [m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]],
-    // Inverse of an affine matrix.
+    // 求仿射逆矩阵
     invert: m => {
       const a = m[0], b = m[1], c = m[2], d = m[4], e = m[5], f = m[6], g = m[8], h = m[9], i = m[10];
       const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
@@ -231,7 +228,7 @@
   class SceneTransform {
     constructor(scene) {
       this.scene = scene;
-      // LerpedFloat.angular().disableSmartAngleChasing()
+      // 保存连续角度插值
       this.xRotation = P.angular().startWithValue(-35);
       this.yRotation = P.angular().startWithValue(55 + 90);
       this.width = this.height = 0;
@@ -239,7 +236,9 @@
     }
     tick() { this.xRotation.tickChaser(); this.yRotation.tickChaser(); }
     updateScreenParams(width, height, offset) { this.width = width; this.height = height; this.offset = offset; }
-    // SceneTransform.apply as a matrix: scene space to GUI space (x, y in pixels, z depth).
+    // 预留矮屏控件空间
+    renderScale() { return this.scene.scaleFactor * P.clamp((this.height - 120) / 150, 0.5, 1); }
+    // 投影场景坐标
     matrix(pt) {
       const s = this.scene;
       let m = M.translate(M.id(), this.width / 2, this.height / 2, 200 + this.offset);
@@ -248,10 +247,10 @@
       m = M.rotY(m, -55); m = M.rotX(m, 35);
       m = M.rotX(m, this.xRotation.getValue(pt));
       m = M.rotY(m, this.yRotation.getValue(pt));
-      m = M.scale(m, 1, -1, 1); // UIRenderHelper.flipForGuiRender
-      const f = 30 * s.scaleFactor;
+      m = M.scale(m, 1, -1, 1); // 翻转界面坐标轴
+      const f = 30 * this.renderScale();
       m = M.scale(m, f, f, f);
-      return M.translate(m, s.basePlateSize / -2 - s.basePlateOffsetX, -1 + s.yOffset, s.basePlateSize / -2 - s.basePlateOffsetZ);
+      return M.translate(m, s.basePlateSize / -2 - s.basePlateOffsetX, -1 + s.yOffset, s.basePlateDepth / -2 - s.basePlateOffsetZ);
     }
     sceneToScreen(v, pt) { const p = M.apply(this.matrix(pt), v[0], v[1], v[2]); return [p[0], p[1]]; }
     screenToScene(x, y, depth, pt) { return M.apply(M.invert(this.matrix(pt)), x, y, depth); }

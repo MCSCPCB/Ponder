@@ -2,7 +2,7 @@
   "format_version": 2,
   "header": {
     "name": "Vanilla Ponder 行为包",
-    "description": "为原版方块与机制提供思索场景",
+    "description": "思索场景示例",
     "min_engine_version": [1, 21, 0],
     "uuid": "5b8c2a10-4f7e-4b3a-9d61-2c8e7a501101",
     "version": [1, 0, 0]

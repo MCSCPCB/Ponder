@@ -1,4 +1,4 @@
-// Run with: node --test tests/ponder-runtime.test.cjs
+
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -20,9 +20,9 @@ function resolveHbui(urlPath) {
   return null;
 }
 
-function loadLang() {
+function loadLang(language = "zh_CN") {
   const map = new Map();
-  for (const f of ["src/RP/texts/zh_CN.lang", "packs/Vanilla/RP/texts/zh_CN.lang"]) {
+  for (const f of [`src/RP/texts/${language}.lang`, `packs/Vanilla/RP/texts/${language}.lang`]) {
     for (const raw of fs.readFileSync(path.join(repoRoot, f), "utf8").split(/\r?\n/)) {
       const idx = raw.indexOf("=");
       if (idx > 0) map.set(raw.slice(0, idx).trim(), raw.slice(idx + 1));
@@ -31,15 +31,16 @@ function loadLang() {
   return map;
 }
 
-function createRuntime() {
+function createRuntime(language = "zh_CN") {
   const errors = [];
   const cssIssues = [];
   const referencedAssets = new Set();
-  const langMap = loadLang();
+  const langMap = loadLang(language);
   const engineListeners = new Map();
   const engineSubs = new Map();
   const intervals = [];
   const closeCalls = [];
+  const requests = [], failedRequests = new Set(), requestGates = new Map();
 
   class MockElement {
     constructor(tag) {
@@ -139,7 +140,9 @@ function createRuntime() {
   class MockXHR {
     open(method, url) { this.url = url; }
     send() {
-      Promise.resolve().then(() => {
+      requests.push(this.url);
+      Promise.resolve(requestGates.get(this.url)).then(() => {
+        if (failedRequests.has(this.url)) { this.status = 503; if (this.onerror) this.onerror(); return; }
         const file = resolveHbui(this.url);
         if (!file) { this.status = 404; this.responseText = ""; if (this.onerror) this.onerror(); return; }
         this.status = 200;
@@ -214,8 +217,128 @@ function createRuntime() {
     for (let i = 0; i < 30; i++) await new Promise(r => setImmediate(r));
   }
 
-  return { P: fakeWindow.Ponder, openForm, errors, cssIssues, referencedAssets, closeCalls };
+  return { P: fakeWindow.Ponder, openForm, errors, cssIssues, referencedAssets, closeCalls, bodyEl, requests, failedRequests, requestGates };
 }
+
+test("索引和分类不请求结构，左下角按钮返回或退出", async () => {
+  const { P, openForm, requests, closeCalls, errors } = createRuntime();
+  await openForm("ponder:tags");
+  const index = P.screens.current;
+  assert.ok(index instanceof P.PonderTagIndexScreen);
+  assert.equal(index.exitButton.x, 31);
+  assert.equal(index.exitButton.y, index.height - 51);
+  assert.equal(index.backTrack, index.exitButton);
+  const button = index.widgets.find(w => w.tag);
+  button.click();
+  const category = P.screens.current;
+  assert.ok(category instanceof P.PonderTagScreen);
+  category.backTrack.click();
+  assert.equal(P.screens.current, index);
+  assert.deepEqual(requests.filter(url => /\.(nbt|mcstructure)$/.test(url)), []);
+  index.exitButton.click();
+  assert.equal(closeCalls.length, 1);
+  assert.equal(P.screens.current, null);
+  assert.equal(errors.length, 0);
+});
+
+test("直接打开程序生成的场景不读取其他场景的结构", async () => {
+  const { P, openForm, requests, errors } = createRuntime();
+  await openForm("minecraft:chest_minecart");
+  assert.equal(P.screens.current.item, "minecraft:chest_minecart");
+  assert.deepEqual(requests.filter(url => /\.(nbt|mcstructure)$/.test(url)), []);
+  assert.equal(errors.length, 0);
+});
+
+test("索引按所选物品加载结构，重复进入复用解析结果", async () => {
+  const { P, openForm, requests, errors } = createRuntime();
+  await openForm("ponder:tags");
+  P.addPlugin({
+    getModId() { return "test_missing"; },
+    registerScenes(helper) { helper.addStoryBoard("minecraft:stone", "missing", () => {}); },
+  });
+  P.registerAll();
+  const path = P.structurePaths("minecraft:spyglass")[0];
+  assert.equal(await P.showScenes("minecraft:spyglass"), true);
+  assert.equal(P.screens.current.item, "minecraft:spyglass");
+  assert.deepEqual(requests.filter(url => /\.(nbt|mcstructure)$/.test(url)), ["/hbui/" + path + ".mcstructure", "/hbui/" + path + ".nbt"]);
+  await openForm("ponder:tags");
+  assert.equal(await P.showScenes("minecraft:spyglass"), true);
+  await openForm("minecraft:spyglass");
+  assert.deepEqual(requests.filter(url => /\.(nbt|mcstructure)$/.test(url)), ["/hbui/" + path + ".mcstructure", "/hbui/" + path + ".nbt"]);
+  assert.equal(errors.length, 0);
+});
+
+test("结构请求合并并发读取，失败后可重试，成功后不再解码", async () => {
+  const { P, openForm, requests, failedRequests } = createRuntime();
+  await openForm("ponder:tags");
+  const path = P.structurePaths("minecraft:spyglass")[0];
+  failedRequests.add("/hbui/" + path + ".nbt");
+  await assert.rejects(P.loadStructures([path]));
+  failedRequests.delete("/hbui/" + path + ".nbt");
+  let decodes = 0;
+  const read = P.NBT.read;
+  P.NBT.read = function () { decodes++; return read.apply(this, arguments); };
+  await Promise.all([P.loadStructures([path, path]), P.loadStructures([path])]);
+  await P.loadStructures([path]);
+  assert.equal(decodes, 1);
+  assert.equal(requests.filter(url => url === "/hbui/" + path + ".nbt").length, 2);
+  assert.equal(requests.filter(url => url === "/hbui/" + path + ".mcstructure").length, 2);
+  assert.ok(P.structureTemplate(path).blocks.length > 0);
+});
+
+test("场景结构失败保留索引并允许打开其他场景", async () => {
+  const { P, openForm } = createRuntime();
+  await openForm("ponder:tags");
+  const index = P.screens.current;
+  P.addPlugin({
+    getModId() { return "test_missing"; },
+    registerScenes(helper) { helper.addStoryBoard("minecraft:stone", "missing", () => {}); },
+  });
+  P.registerAll();
+  assert.equal(await P.showScenes("minecraft:stone"), false);
+  assert.equal(P.screens.current, index);
+  assert.equal(await P.showScenes("minecraft:chest_minecart"), true);
+});
+
+test("关闭索引后迟到的结构结果不会重新打开场景", async () => {
+  const { P, openForm, requestGates, requests } = createRuntime();
+  await openForm("ponder:tags");
+  const path = P.structurePaths("minecraft:spyglass")[0];
+  let release;
+  requestGates.set("/hbui/" + path + ".nbt", new Promise(resolve => { release = resolve; }));
+  const opening = P.showScenes("minecraft:spyglass");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(requests.includes("/hbui/" + path + ".nbt"));
+  P.screens.current.exitButton.click();
+  release();
+  assert.equal(await opening, false);
+  assert.equal(P.screens.current, null);
+});
+
+test("离开再返回原页面仍取消旧场景请求，新打开的索引优先", async () => {
+  const { P, openForm, requestGates } = createRuntime();
+  await openForm("ponder:tags");
+  const path = P.structurePaths("minecraft:spyglass")[0], index = P.screens.current;
+  let release;
+  requestGates.set("/hbui/" + path + ".nbt", new Promise(resolve => { release = resolve; }));
+  const opening = P.showScenes("minecraft:spyglass");
+  P.screens.transitionTo(new P.PonderSettingsScreen());
+  P.screens.openPrevious(P.screens.current);
+  assert.equal(P.screens.current, index);
+  release();
+  assert.equal(await opening, false);
+  assert.equal(P.screens.current, index);
+
+  let finish;
+  const load = P.loadStructures;
+  P.loadStructures = paths => new Promise(resolve => { finish = resolve; }).then(() => load(paths));
+  const oldOpen = P.bridge.onOpen("minecraft:spyglass", []);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(await P.bridge.onOpen("ponder:tags", []), true);
+  finish();
+  assert.equal(await oldOpen, false);
+  assert.ok(P.screens.current instanceof P.PonderTagIndexScreen);
+});
 
 test("default Java scene_1.nbt loads and renders directly on minecraft:spyglass", async () => {
   const { P, openForm, errors, cssIssues, referencedAssets } = createRuntime();
@@ -237,6 +360,7 @@ test("default Java scene_1.nbt loads and renders directly on minecraft:spyglass"
   assert.equal(sc.world.getBlock(1, 2, 1), "minecraft:lime_stained_glass");
   assert.equal(sc.world.getBlock(1, 1, 2), "minecraft:blue_stained_glass");
   assert.equal(sc.world.getBlock(0, 0, 0), "minecraft:snow");
+  assert.deepEqual(Array.from(P.getTags("minecraft:spyglass"), tag => tag.id), ["vanilla:coordinate_space"]);
 
   const times = [];
   for (let t = 0; t <= sc.totalTime + 5; t++) {
@@ -262,7 +386,7 @@ test("handwritten ParrotElement and MinecartElement orient and animate cleanly w
 
   const world = new P.PonderWorld({ x: 5, y: 5, z: 5 });
   const scene = new P.PonderScene(world, "test:birb_cart", []);
-  scene.pointOfInterest = [2.5, 1.5, 5.5]; // South (+Z)
+  scene.pointOfInterest = [2.5, 1.5, 5.5]; // 使用朝南方向
   const birb = new P.ParrotElement([2.5, 1, 2.5], P.ParrotPose.FacePointOfInterestPose);
   birb.fade.startWithValue(1);
   for (let i = 0; i < 20; i++) birb.tick(scene);
@@ -271,26 +395,75 @@ test("handwritten ParrotElement and MinecartElement orient and animate cleanly w
   const cart = new P.MinecartElement([2.5, 1, 2.5], 0, "minecraft:chest_minecart");
   cart.fade.startWithValue(1);
   cart.tick(scene);
-  const items = cart.renderItems(scene, P.Mat.id(), 0, 30);
-  assert.equal(items.length, 2, "chest_minecart renders shell + carried chest");
+  for (const yaw of [0, 55, 90, 145, 180, 235, 270, 325]) {
+    const items = cart.renderItems(scene, P.Mat.rotY(P.Mat.rotX(P.Mat.id(), -35), yaw), 0, 30);
+    const faces = [], record = (src, o, u, v) => faces.push({ src, depth: (u[2] + v[2]) / 2 });
+    items.forEach(item => item.draw({ texturedQuad: record, texturedQuadMap: record }));
+    assert.ok(faces.some(face => face.src.includes("/minecart.png")), "cart shell is present");
+    assert.ok(faces.some(face => face.src.includes("/chest/normal")), "carried chest is present");
+    assert.ok(faces.every((face, i) => i === 0 || face.depth >= faces[i - 1].depth),
+      "shell and cargo faces share depth order at yaw " + yaw);
+  }
 });
 
-test("Hold-to-Ponder tooltip uses exact Java text across mouse and touch and jumps between scenes", async () => {
+test("entity preparation preloads only reachable parrot skins and minecart cargo textures", async () => {
+  const { P, bodyEl, openForm } = createRuntime();
+  await openForm("minecraft:chest_minecart");
+  const parrot = new P.ParrotElement([0, 0, 0]);
+  parrot.prepare();
+  const parrotUrls = bodyEl.getElementsByTagName("img").map(img => img.src).filter(url => url.includes("/parrot/"));
+  assert.deepEqual(parrotUrls.sort(), [
+    "pack://textures/entity/parrot/parrot_grey.png?filtering=point",
+    "pack://textures/entity/parrot/parrot_green.png?filtering=point",
+    "pack://textures/entity/parrot/parrot_red_blue.png?filtering=point",
+    "pack://textures/entity/parrot/parrot_yellow_blue.png?filtering=point",
+  ].sort());
+
+  const cart = new P.MinecartElement([0, 0, 0], 0, "minecraft:chest_minecart");
+  cart.prepare();
+  const cartUrls = bodyEl.getElementsByTagName("img").map(img => img.src);
+  assert.ok(cartUrls.includes("pack://textures/entity/minecart.png?filtering=point"));
+  assert.ok(cartUrls.some(url => /chest/i.test(url)), "chest minecart should preload its cargo texture");
+  assert.ok(!cartUrls.some(url => /hopper|tnt|command_block/i.test(url)), "do not preload unused minecart cargo");
+});
+
+test("mixed English and Chinese text wraps intact; Ponder tooltip follows mouse, touch and gamepad input", async () => {
   const { P, openForm, errors } = createRuntime();
   await openForm("minecraft:chest_minecart");
   assert.deepEqual(errors, []);
 
+  const mixedText = "Minecart 矿车";
+  assert.equal(P.charWidth("矿"), 9);
+  assert.equal(Array.from(P.splitLines(mixedText, P.textWidth("Minecart "))).join("|"), "Minecart|矿车");
+  assert.deepEqual(Array.from(P.cutText(mixedText, 60)), ["Minecart ", "矿车"]);
+  const mixedRuns = P.componentRuns([{ text: "Minecart " }, { text: "矿车", color: "red" }]);
+  const wrappedRuns = P.splitStyledLines(mixedRuns, P.textWidth("Minecart "));
+  assert.equal(Array.from(wrappedRuns, line => Array.from(line, run => run.text).join("")).join("").replace(/\s/g, ""), "Minecart矿车");
+
   const ui = P.screens.current;
-  const drawMock = { texts: [], fill() {}, gradient() {}, text(str) { this.texts.push(str); } };
+  const drawMock = {
+    runs: [],
+    fill() {}, gradient() {},
+    text(str, x, y, color) { this.runs.push({ str, color }); },
+    joined() { return this.runs.map(r => r.str).join(""); },
+  };
   P.input.mode = "mouse";
   P.itemTooltip(drawMock, 100, 100, "minecraft:spyglass", 0, false);
-  const mouseTexts = drawMock.texts.slice();
+  assert.ok(drawMock.joined().includes("按住 [W] 开始思索"));
+  assert.ok(drawMock.runs.some(r => r.str === "W" && r.color && r.color[0] === 0xaa), "W key highlighted in GRAY");
 
-  drawMock.texts = [];
+  drawMock.runs = [];
   P.input.mode = "touch";
   P.itemTooltip(drawMock, 100, 100, "minecraft:spyglass", 0, false);
-  assert.deepEqual(drawMock.texts, mouseTexts);
-  assert.ok(mouseTexts.some(t => t.includes("[W]")));
+  assert.ok(drawMock.joined().includes("[长按] 开始思索"));
+  assert.ok(drawMock.runs.some(r => r.str === "长按" && r.color && r.color[0] === 0xaa), "长按 highlighted in GRAY");
+  assert.ok(!drawMock.joined().includes("[W]"));
+
+  drawMock.runs = [];
+  P.input.mode = "gamepad";
+  P.itemTooltip(drawMock, 100, 100, "minecraft:spyglass", 0, false);
+  assert.ok(drawMock.joined().includes("按住 [Y / △] 开始思索"));
+  assert.ok(drawMock.runs.some(r => r.str === "Y / △" && r.color && r.color[0] === 0xaa), "gamepad key highlighted in GRAY");
 
   P.input.mode = "mouse";
   P.input.held.add("KeyW");
@@ -301,6 +474,7 @@ test("Hold-to-Ponder tooltip uses exact Java text across mouse and touch and jum
     if (P.screens.current !== ui) break;
   }
   P.input.held.clear();
+  await new Promise(resolve => setImmediate(resolve));
   assert.ok(P.screens.current instanceof P.PonderUI);
   assert.equal(P.screens.current.item, "minecraft:spyglass");
   assert.equal(P.screens.backStack[0], ui);
@@ -312,6 +486,7 @@ test("Unloading Minecarts with Hoppers scene plays smoothly end-to-end with low 
   const ui = P.screens.current;
   assert.ok(ui instanceof P.PonderUI);
   assert.equal(ui.scenes.length, 1);
+  assert.deepEqual(Array.from(P.getTags("minecraft:chest_minecart"), tag => tag.id), ["vanilla:rail_logistics"]);
   const sc = ui.activeScene();
   const times = [];
   let maxDraws = 0;
@@ -323,7 +498,7 @@ test("Unloading Minecarts with Hoppers scene plays smoothly end-to-end with low 
     times.push(performance.now() - t0);
     maxDraws = Math.max(maxDraws, ui.d.used);
   }
-  // Exercise identify mode and tag/index/settings screens
+  // 验证识别模式和导航页面
   ui.scan.click();
   ui.tick();
   ui.render(320, 180, 0.5, false);
@@ -345,6 +520,134 @@ test("Unloading Minecarts with Hoppers scene plays smoothly end-to-end with low 
   times.sort((a, b) => a - b);
   const medianMs = times[Math.floor(times.length / 2)];
   const p95Ms = times[Math.floor(times.length * 0.95)];
-  console.log("[Minecart Unloading]", { totalTicks: sc.totalTime, maxDraws, pooledNodes: ui.d.nodes.length, medianMs: +medianMs.toFixed(2), p95Ms: +p95Ms.toFixed(2) });
+  console.log("[Ponder] 矿车卸货性能", { 总刻数: sc.totalTime, 最大绘制数: maxDraws, 复用节点数: ui.d.nodes.length, 中位耗时毫秒: +medianMs.toFixed(2), P95耗时毫秒: +p95Ms.toFixed(2) });
   assert.ok(medianMs < 15, "Minecart Unloading median JS render time too slow: " + medianMs.toFixed(2) + "ms");
+});
+
+test("rectangular base plates select and centre their full footprint, including nonzero offsets", async () => {
+  const { P, openForm } = createRuntime();
+  await openForm("minecraft:spyglass");
+  const world = new P.PonderWorld({ x: 12, y: 4, z: 9 });
+  const scene = new P.PonderScene(world, "test:rectangle", []);
+  const builder = scene.builder();
+  builder.configureBasePlate(2, 3, 9, 5);
+  builder.showBasePlate();
+  builder.idle(20);
+  scene.begin();
+  scene.seekToTime(20);
+  const keys = new Set();
+  scene.forEach(P.WorldSectionElement, section => section.section.keys.forEach(key => keys.add(key)));
+  assert.equal(keys.size, 45);
+  assert.ok(keys.has("2,0,3"));
+  assert.ok(keys.has("10,0,7"));
+  assert.ok(!keys.has("1,0,3") && !keys.has("2,0,8"));
+  scene.transform.updateScreenParams(600, 270, 0);
+  const centre = scene.transform.sceneToScreen([6.5, 1, 5.5], 1);
+  assert.ok(Math.abs(centre[0] - 300) < 1e-6 && Math.abs(centre[1] - 135) < 1e-6);
+  builder.configureBasePlate(1, 2, 6);
+  assert.equal(scene.basePlateSize, 6);
+  assert.equal(scene.basePlateDepth, 6, "three-argument API keeps square plates");
+});
+
+test("short GUI layouts leave the station base above the playback controls", async () => {
+  const { P, openForm } = createRuntime();
+  await openForm("minecraft:chest_minecart");
+  const ui = P.screens.current, scene = ui.activeScene();
+  for (const [width, height] of [[600, 270], [400, 225]]) {
+    Object.assign(P.view, { width, height }); ui.init();
+    scene.transform.updateScreenParams(width, height, 0);
+    const corners = [[0, 0, 0], [9, 0, 0], [0, 0, 5], [9, 0, 5]]
+      .map(p => scene.transform.sceneToScreen(p, 1));
+    assert.ok(Math.max(...corners.map(p => p[1])) < ui.scan.y, "base does not cover the toolbar");
+    if (height >= 270) assert.equal(scene.transform.renderScale(), scene.scaleFactor);
+  }
+});
+
+test("rails sort below a cart using the actual model height, and closed model cubes join their edges", async () => {
+  const { P, openForm } = createRuntime();
+  await openForm("minecraft:chest_minecart");
+  const world = new P.PonderWorld({ x: 1, y: 2, z: 1 });
+  world.setBlock(0, 0, 0, P.block("minecraft:rail", { rail_direction: 1 }));
+  world.createBackup();
+  const scene = new P.PonderScene(world, "test:rail_order", []);
+  scene.builder().showBasePlate();
+  scene.builder().idle(20);
+  scene.begin(); scene.seekToTime(20);
+  const cart = new P.MinecartElement([0.5, 0, 0.5], 0, "minecraft:chest_minecart");
+  cart.fade.startWithValue(1); cart.tick(scene); scene.addElement(cart);
+  scene.transform.updateScreenParams(600, 270, 0);
+  for (const yaw of [55, 145, 235, 325]) {
+    scene.transform.yRotation.startWithValue(yaw);
+    const calls = [], record = (...args) => calls.push(args);
+    P.renderWorldSections({ texturedQuad: record, texturedQuadMap: record }, scene, 1);
+    const rail = calls.findIndex(args => args[0].includes("/rail_normal"));
+    const shell = calls.findIndex(args => args[0].includes("/minecart.png"));
+    assert.ok(rail >= 0 && shell > rail, "rail is drawn behind the cart at yaw " + yaw);
+    assert.ok(calls.filter(args => args[0].includes("/minecart.png")).every(args => args[15] === true),
+      "opaque cart faces use the shared subpixel edge join");
+  }
+});
+
+test("Vanilla timelines finish their overlays, reach the return rail and transfer both items on replay", async () => {
+  const { P, openForm, errors } = createRuntime();
+  await openForm("minecraft:chest_minecart");
+  const scene = P.screens.current.activeScene();
+  for (let replay = 0; replay < 2; replay++) {
+    scene.begin();
+    let maxX = 0, finalX = 0;
+    const cargo = new Map();
+    for (let tick = 0; tick <= scene.totalTime + 1; tick++) {
+      scene.tick();
+      const cart = scene.elements.find(e => e instanceof P.MinecartElement);
+      if (cart && cart.entity) {
+        finalX = cart.location[0] + cart.entity.x;
+        maxX = Math.max(maxX, finalX);
+        assert.ok(finalX - 0.625 >= 1 - 1e-6 && finalX + 0.625 <= 8 + 1e-6,
+          "the cart shell stays between the two end stops");
+      }
+      for (const e of scene.world.entityList()) if (e instanceof P.ItemEntity) {
+        cargo.set(e.item.id, [e.x, e.y, e.z]);
+      }
+    }
+    assert.ok(Math.abs(maxX - 7.34375) < 1e-6, "cart reaches the return powered rail without entering the end stop");
+    assert.ok(Math.abs(finalX - 1.65625) < 1e-6, "cart stops at its starting point");
+    assert.equal(cargo.size, 2);
+    for (const [item, [x, y, z]] of cargo) {
+      assert.ok(x === 6.5 && z === 1.5 && y < 1.8, item + " reaches the receiving chest");
+    }
+    assert.equal(scene.keyframeTimes.length, 5, "each explanation has a navigation keyframe");
+    assert.ok(scene.elements.filter(e => e instanceof P.TextWindowElement).every(e => e.fade.getValue() === 0));
+  }
+  assert.deepEqual(errors, []);
+});
+
+test("English and Chinese example captions stay separate and clear of the settings button at small GUI sizes", async () => {
+  for (const language of ["zh_CN", "en_US"]) {
+    const { P, openForm } = createRuntime(language);
+    await openForm("minecraft:chest_minecart");
+    const ui = P.screens.current, scene = ui.activeScene();
+    for (const [width, height] of [[640, 360], [600, 270], [400, 225]]) {
+      Object.assign(P.view, { width, height });
+      ui.init(); scene.begin(); scene.transform.updateScreenParams(width, height, 0);
+      for (let t = 0; t <= scene.totalTime; t++) {
+        scene.tick();
+        const visible = scene.elements.filter(e => e instanceof P.TextWindowElement && e.fade.getValue() >= 0.5);
+        assert.ok(visible.length <= 1, language + " captions overlap at " + t);
+        for (const element of visible) {
+          const originalBox = P.boxElement, boxes = [];
+          P.boxElement = (d, x, y, w, h) => boxes.push({ x, y, w, h });
+          try { element.render(scene, ui, { text() {}, fill() {}, gradient() {} }, 1, 1); }
+          finally { P.boxElement = originalBox; }
+          for (const box of boxes) {
+            assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.w <= width && box.y + box.h <= height,
+              `${language} ${width}x${height}: caption remains on screen`);
+            const button = ui.settingsButton;
+            assert.ok(box.x + box.w + 4 <= button.x || box.x - 4 >= button.x + button.width
+              || box.y + box.h + 4 <= button.y || box.y - 4 >= button.y + button.height,
+            `${language} ${width}x${height}: caption avoids settings button`);
+          }
+        }
+      }
+    }
+  }
 });

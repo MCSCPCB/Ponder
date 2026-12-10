@@ -1,5 +1,7 @@
 vanilla.ponder.tag.rail_logistics=铁路运输
 vanilla.ponder.tag.rail_logistics.description=可用于在轨道间输送和转运物品的组件与方块
+vanilla.ponder.tag.coordinate_space=坐标空间
+vanilla.ponder.tag.coordinate_space.description=认识三维空间中的方向与位置
 
 vanilla.ponder.debug_coords.header=坐标空间
 vanilla.ponder.debug_coords.text_1=X 轴方向

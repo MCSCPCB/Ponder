@@ -1,8 +1,3 @@
 /.legacy
-/_sample
-/_stash
-/.github
 /node_modules
-/tools/version
-/tools/input
-/tools/output
+/tests

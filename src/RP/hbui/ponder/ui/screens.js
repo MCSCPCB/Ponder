@@ -1,5 +1,4 @@
-// NavigatableSimiScreen and ScreenOpener: each screen draws into its own container; moving
-// between screens zooms the old one away (scaled about where it was clicked) and the new one in.
+// 管理页面和切换动画
 (function () {
   const P = window.Ponder;
 
@@ -28,7 +27,8 @@
       this.exitButton = null;
       if (!P.screens.backStack.length) {
         if (!(this instanceof P.PonderUI)) {
-          this.exitButton = new P.PonderButton(this.width - 61, 21).showing(P.Icons.CLOSE).withCallback(() => P.screens.close());
+          this.exitButton = new P.PonderButton(31, this.height - 51).showing(P.Icons.DISABLE).withCallback(() => P.screens.close());
+          this.backTrack = this.exitButton;
           this.widgets.push(this.exitButton);
         }
         return;
@@ -45,7 +45,7 @@
     shareContextWith() {}
     tick() { this.transition.tickChaser(); this.arrowAnimation.tickChaser(); this.widgets.forEach(w => w.tick()); }
     centerScalingOn(x, y) { this.depthX = x; this.depthY = y; }
-    // The back-track arrows (NavigatableSimiScreen.renderWindow), behind everything else.
+    // 绘制返回箭头
     renderBackTrack(d, mx, my, pt) {
       const b = this.backTrack;
       if (!b) return;
@@ -57,11 +57,11 @@
     renderBackTrackCaption(d) {
       const b = this.backTrack;
       if (!b || !b.hovered) return;
-      const text = P.translate(P.screens.backStack[0] instanceof Screen ? "ponder.ui.think_back" : "ponder.ui.exit");
-      d.text(text, 41 - P.textWidth(text) / 2, this.height - 16, P.C.TEXT_DARKER, false);
+      const text = P.translate(b === this.exitButton ? "ponder.ui.exit" : "ponder.ui.think_back");
+      d.centeredText(text, 41, this.height - 16, P.C.TEXT_DARKER, true);
       if (P.equal(this.arrowAnimation.getValue(), this.arrowAnimation.target)) { this.arrowAnimation.setValue(1); this.arrowAnimation.setValue(1); }
     }
-    // AbstractWidget.mouseClicked: a mouse press plays the button sound; shortcuts do not.
+    // 处理按钮点击
     mouseClicked(mx, my, button) {
       if (button !== undefined && button !== 0) return false;
       for (const w of this.widgets) if (w.isVisible() && w.isMouseOver(mx, my)) {
@@ -112,9 +112,10 @@
   }
   P.Screen = Screen;
 
-  const screens = (P.screens = { current: null, previous: null, backStack: [] });
-  // Only the current screen and, during a transition, the previous one stay in the document.
+  const screens = (P.screens = { current: null, previous: null, backStack: [], navigationId: 0 });
+  // 保留切换所需页面
   function show(screen, root) {
+    screens.navigationId++;
     const old = screens.previous;
     if (old && old !== screen && old.el.parentNode) old.el.parentNode.removeChild(old.el);
     screens.previous = screens.current !== screen ? screens.current : null;
@@ -133,7 +134,7 @@
     }
     show(screen, screens.root);
   };
-  // ScreenOpener.transitionTo, or a step back when the screen equals the last one.
+  // 切换或返回页面
   screens.transitionTo = function (screen) {
     const prev = screens.backStack[0];
     if (prev && prev.isEquivalentTo(screen)) { screens.openPrevious(screens.current, screen); return; }
@@ -149,21 +150,22 @@
     show(previous, screens.root);
   };
   screens.clear = () => { screens.backStack = []; };
-  // Closes Ponder: the server form is closed, which brings the bridge's onClose back here.
+  // 关闭思索表单
   screens.close = function () { screens.clear(); P.bridge.close(); };
   screens.reset = function () {
+    screens.navigationId++;
     screens.current = screens.previous = null;
     screens.backStack = [];
     if (screens.root) while (screens.root.firstChild) screens.root.removeChild(screens.root.firstChild);
   };
 
-  // Scales a container about (px, py) and fades it, as the framebuffer copy is drawn in Java.
+  // 缩放淡入页面
   P.zoom = function (el, scale, px, py, opacity) {
     const k = P.view.cssPerGui, tx = px * k * (1 - scale), ty = py * k * (1 - scale);
     el.style.transform = `matrix(${scale.toFixed(4)},0,0,${scale.toFixed(4)},${tx.toFixed(2)},${ty.toFixed(2)})`;
     el.style.opacity = opacity.toFixed(3);
   };
-  // Renders the current screen and, while it is transitioning, the one it came from.
+  // 绘制当前和过渡页面
   screens.render = function (mx, my, pt) {
     const cur = screens.current;
     if (!cur) return;

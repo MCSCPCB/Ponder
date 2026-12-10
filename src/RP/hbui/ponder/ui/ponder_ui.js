@@ -1,5 +1,4 @@
-// PonderUI: the scene screen of an item. State, layout (init), tick and actions here;
-// drawing in ponder_ui_render.js.
+// 管理物品思索页面
 (function () {
   const P = window.Ponder;
 
@@ -28,13 +27,10 @@
       const scene = this.activeScene();
       let pending = this.preparations.get(scene);
       if (!pending) {
-        const assets = P.entityPreparation(scene.entityTypes);
-        pending = { jobs: scene.prepare.concat(assets.jobs), next: 0,
-          nodes: Math.min(1024, this.d.used + assets.faces * 2), layers: 0 };
+        pending = { jobs: scene.prepare, next: 0, nodes: Math.min(1024, this.d.used), layers: 0 };
         this.preparations.set(scene, pending);
       }
-      // At most four asset jobs and sixteen entries per DOM pool per rendered frame. The
-      // bounds reserve room for split faces without growing a large storyboard eagerly.
+      // 分帧准备场景资源
       for (let i = 0; i < 4 && pending.next < pending.jobs.length; i++) pending.jobs[pending.next++]();
       this.d.reserve(pending.nodes, pending.layers);
     }
@@ -111,7 +107,7 @@
       if (this.nextUpWarmup > 0 && --this.nextUpWarmup === 0) this.nextUp.updateChaseTarget(1);
       this.updateIdentifiedItem(scene);
     }
-    // The block under the mouse in identify mode: a ray through the scene at the cursor.
+    // 识别光标命中方块
     updateIdentifiedItem(scene) {
       this.hoveredTooltipItem = null;
       if (!this.identifyMode) return;
@@ -120,13 +116,13 @@
       if (!hit) return;
       const p = hit.pos, size = scene.world.size;
       if (p[0] < 0 || p[1] < 0 || p[2] < 0 || p[0] >= size.x || p[1] >= size.y || p[2] >= size.z) return;
-      // The base plate is not identified.
+      // 排除底板命中
       const ox = scene.basePlateOffsetX, oz = scene.basePlateOffsetZ, s = scene.basePlateSize;
-      if (p[1] === 0 && p[0] >= ox && p[0] < ox + s && p[2] >= oz && p[2] < oz + s) return;
+      if (p[1] === 0 && p[0] >= ox && p[0] < ox + s && p[2] >= oz && p[2] < oz + scene.basePlateDepth) return;
       hit.element.selectedBlock = p;
       this.hoveredTooltipItem = P.blockItem(hit.block);
     }
-    // PonderUI.getPartialTicks: frozen in identify mode, slowed by comfy reading.
+    // 调整场景插值速度
     partialTicks(pt) {
       if (this.identifyMode) return this.partialTicksPaused;
       return (pt + (this.extendedTickLength - this.extendedTickTimer)) / (this.extendedTickLength + 1);

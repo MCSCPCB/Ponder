@@ -1,13 +1,10 @@
-// I18n.get through the game's language table: coreTranslateCommandGroup.translate(key, args),
-// as vanilla's Ore UI does. Ponder's strings are in RP/texts/*.lang under Java's keys
-// (ponder.ui.*, <namespace>.ponder.<scene>.*); a missing key comes back as the key itself.
+// 解析本地化文本
 (function () {
   const P = window.Ponder;
   P.registeredText = new Map();
   P.registerText = (key, text) => P.registeredText.set(key, text);
 
-  // java.util.Formatter's conversions over JS values. Numeric rounding works on decimal
-  // digits, so 2.675 rounds as Formatter does instead of Number.toFixed's binary tie.
+  // 格式化文本参数
   const pad = (value, width, ch) => String(value).padStart(width, ch || "0");
   function decimal(value, precision) {
     const parts = value.toString().split("e"), digits = parts[0].replace(".", "");
@@ -161,20 +158,19 @@
     const args = Array.prototype.slice.call(arguments, 1).map(String);
     const group = window.__commands__ && window.__commands__.coreTranslateCommandGroup;
     if (!group || !group.translate) return key;
-    // Bedrock .lang files write line breaks as ~LINEBREAK~.
+    // 转换换行标记
     return group.translate.callable.call(group.translate, key, args).split("~LINEBREAK~").join("\n");
   };
-  // Language.has: the table knows the key.
+  // 检查翻译键
   P.hasTranslation = key => P.translate(key) !== key;
 
-  // PonderLocalization: use .lang translation when present, otherwise fall back to registered text.
+  // 查询翻译或默认文本
   P.localize = (key, fallback) => {
     const t = P.translate(key);
     return t !== key ? t : (fallback != null ? fallback : key);
   };
 
-  // Bedrock's flattened block ids keep the names of the blocks they were split from: vanilla's
-  // .lang has tile.wool.white.name, not tile.white_wool.name. Colour words come in two spellings.
+  // 匹配旧版方块名称键
   const COLOR = "(white|orange|magenta|light_blue|yellow|lime|pink|gray|light_gray|silver|cyan|purple|blue|brown|green|red|black)";
   const snake = c => (c === "light_gray" ? "silver" : c);
   const camel = c => snake(c).replace(/_(.)/g, (m, ch) => ch.toUpperCase());
@@ -223,7 +219,7 @@
     return path;
   }
 
-  // ItemStack.getHoverName: the vanilla name key, tile.* for blocks and item.* otherwise.
+  // 选择物品名称键
   P.nameKeys = function (id) {
     const name = id.replace(/^minecraft:/, "");
     const path = (name === id ? name : legacyPath(name)).replace(":", ".");
@@ -243,7 +239,7 @@
 
   const colors = [0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xffaa00, 0xaaaaaa, 0x555555, 0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff];
   const colorNames = "black dark_blue dark_green dark_aqua dark_red dark_purple gold gray dark_gray blue green aqua red light_purple yellow white".split(" ");
-  // Component styles inherit through siblings, translation arguments and Bedrock rawtext.
+  // 继承文本组件样式
   P.componentRuns = function (value, defaults) {
     const out = [], append = (text, style) => {
       let current = Object.assign({}, style), part = "";
@@ -259,7 +255,7 @@
       flush();
     };
     const visit = (value, inherited) => {
-      if (typeof value === "string" && /^[\s]*[\[{\"]/.test(value)) { try { value = JSON.parse(value); } catch (e) { /* literal text */ } }
+      if (typeof value === "string" && /^[\s]*[\[{\"]/.test(value)) { try { value = JSON.parse(value); } catch (e) { /* 保留字面文本 */ } }
       if (Array.isArray(value)) {
         if (!value.length) return inherited;
         const parent = visit(value[0], inherited);

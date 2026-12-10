@@ -1,11 +1,9 @@
-// Outliner (catnip/outliner): outlines shown per tick by slot. An outline stays for as many
-// ticks as it was last shown for, then fades over FADE_TICKS; refreshing a slot resets that.
-// Edges are drawn as the cuboid lines of bufferCuboidLine (width 1/16 of a block by default).
+// 管理场景轮廓
 (function () {
   const P = window.Ponder, M = P.Mat;
   const FADE_TICKS = 8, AXES = ["x", "y", "z"];
 
-  // BlockClusterOutline.Cluster.include: the faces and edges that touch an odd number of blocks.
+  // 提取方块簇外表面和边
   function cluster(positions) {
     const faces = new Map(), edges = new Map();
     const faceKey = (axis, x, y, z) => axis + ":" + x + "," + y + "," + z;
@@ -32,12 +30,12 @@
   class BlockClusterOutline extends Outline {
     constructor(selection) { super(); this.cluster = cluster(Array.from(selection.keys).map(k => k.split(",").map(Number))); }
   }
-  // AABBOutline of a box given as [min, max] in scene space.
+  // 生成包围盒轮廓
   class AABBOutline extends Outline {
     constructor(box) { super(); this.box = box; }
     boxAt() { return this.box; }
   }
-  // ChasingAABBOutline: moves halfway to its target box every tick.
+  // 渐近移动包围盒轮廓
   const lerpBox = (t, a, b) => [a[0].map((v, i) => P.lerp(t, v, b[0][i])), a[1].map((v, i) => P.lerp(t, v, b[1][i]))];
   class ChasingAABBOutline extends AABBOutline {
     constructor(box) { super(box); this.prevBox = box; this.targetBox = box; }
@@ -82,7 +80,7 @@
     tick() {
       this.outlines.forEach((e, k) => { e.tick(); if (!e.isAlive()) this.outlines.delete(k); });
     }
-    // renderOutlines, in the scene's GUI space (the camera is at the origin there).
+    // 绘制场景轮廓
     render(d, matrix, pt, blockPx) {
       this.outlines.forEach(entry => {
         const outline = entry.outline, prev = entry.ticksTillRemoval + 1;
@@ -98,7 +96,7 @@
       });
     }
   }
-  // BlockPos and Vec3 implement Java value equality; opaque scene slots retain their identity.
+  // 匹配轮廓槽位
   const slotKey = slot => slot instanceof P.Vec3 ? slot.constructor.name + ":" + slot.slice().join(",")
     : Array.isArray(slot) && slot.length === 3 && slot.every(v => typeof v === "number") ? "Vec3:" + slot.join(",") : slot;
   class OutlineEntry {
@@ -108,7 +106,7 @@
     isFading() { return this.ticksTillRemoval < 0; }
   }
 
-  // bufferCuboidLine of a unit edge along `axis` starting at `p`.
+  // 生成单位立体边线
   function edge(d, matrix, p, axis, color, width) {
     const q = p.slice();
     q[AXES.indexOf(axis)] += 1;
@@ -132,7 +130,7 @@
   Object.assign(P, { Outliner, BlockClusterOutline, ChasingAABBOutline });
 })();
 
-// OutlinerElement: refreshes its outline every tick while it is shown and not fading out.
+// 刷新可见轮廓
 (function () {
   const P = window.Ponder;
   class OutlinerElement extends P.AnimatedSceneElement {
@@ -148,7 +146,7 @@
   P.OutlinerElement = OutlinerElement;
 
   const I = P.Instructions;
-  // OutlineSelectionInstruction
+  // 创建选区轮廓指令
   class OutlineSelection extends I.Ticking {
     constructor(color, slot, selection, ticks) { super(false, ticks); this.color = color; this.slot = slot; this.selection = selection; }
     tick(scene) {
@@ -158,7 +156,7 @@
       o.color = this.color;
     }
   }
-  // TextInstruction with a selection: the text window plus an outline in its colour.
+  // 显示文字和选区轮廓
   class TextWithOutline extends I.Text {
     constructor(element, duration, selection) {
       super(element, duration);
@@ -168,7 +166,7 @@
     show(scene) { super.show(scene); scene.addElement(this.outline); this.outline.setFade(1); this.outline.visible = true; }
     hide(scene) { super.hide(scene); this.outline.setFade(0); this.outline.visible = false; }
   }
-  // ChaseAABBInstruction
+  // 创建包围盒追踪指令
   class ChaseAABB extends I.Ticking {
     constructor(color, slot, box, ticks) { super(false, ticks); this.color = color; this.slot = slot; this.box = box; }
     tick(scene) {
@@ -178,7 +176,7 @@
       o.color = this.color;
     }
   }
-  // LineInstruction
+  // 创建线段显示指令
   class Line extends I.Ticking {
     constructor(color, start, end, ticks, big) { super(false, ticks); this.color = color; this.start = start; this.end = end; this.big = big; }
     tick(scene) {
@@ -188,7 +186,7 @@
       o.color = this.color;
     }
   }
-  // HighlightValueBoxInstruction: a white box chasing out of the point `vec` to `expands` around it.
+  // 展开白色高亮框
   class HighlightValueBox extends I.Ticking {
     constructor(vec, expands, ticks) { super(false, ticks); this.vec = vec; this.expands = expands; }
     tick(scene) {

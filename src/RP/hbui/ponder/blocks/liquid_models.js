@@ -1,29 +1,16 @@
-// Water and lava. Their block models name only a particle texture (Java's water.json, lava.json);
-// the game draws them in code, and this is LiquidBlockRenderer.tesselate: the top's corners at
-// the liquid's height averaged with its neighbours', in the still texture or the flowing one
-// turned along the flow; the sides up to those corners in the flowing texture; the bottom; each
-// face left out against the same liquid or a block that covers it. The neighbours are the
-// section's (PonderLevel masks the world to it), outside it air; the water a waterlogged block
-// holds (P.liquidOf) counts as water there, and is drawn in its cell the same way. The scene is
-// viewed from outside: water shows its outward faces, so its reverse faces do not add moving
-// ripples behind the visible surface. Bedrock's liquid_depth is Java's LEVEL: 0 a source, 1 to
-// 7 flowing, 8 and up falling.
+// 生成液体表面
 (function () {
   const P = window.Ponder, M = P.Mat;
   const nameOf = block => P.blockId(block).replace(/^minecraft:/, "");
-  // The liquid in a cell (its FluidState): the block if it is one, else what a waterlogged block
-  // holds, else null.
+  // 读取格内液体
   const fluidOf = block => (!block ? null : P.vanilla.liquids[nameOf(block)] ? block : P.liquidOf(block));
-  // Which liquid a cell holds ("water", "lava"), or null.
+  // 判断液体类型
   const kindOf = block => { const f = fluidOf(block); return f ? nameOf(f).replace(/^flowing_/, "") : null; };
   P.liquidKind = kindOf;
 
   P.liquidHeight = (block, above) => kindOf(above) === kindOf(block) ? 1 : ownHeight(fluidOf(block));
 
-  // A liquid's model has no quads of its own (liquidQuads makes them with its neighbours) and does
-  // not fill its cell, so the faces round it show. `faces` are for its particles. Water's sides
-  // against glass and leaves show water_overlay, which Bedrock does not have: Ponder's own (Java's
-  // is one flat colour), tinted as the water.
+  // 构建液体模型
   const models = new Map();
   const OVERLAY = "/hbui/ponder/assets/water_overlay.png";
   P.liquidModel = function (block) {
@@ -40,15 +27,12 @@
   };
 
   const depthOf = block => P.blockStates(block).liquid_depth || 0;
-  // FlowingFluid.getOwnHeight: amount / 9, the amount 8 for a source or a falling liquid.
+  // 计算液面高度
   const ownHeight = block => { const d = depthOf(block); return (d === 0 || d >= 8 ? 8 : 8 - d) / 9; };
   const solid = block => !!block && P.blockModel(block).full;
-  // Whether a block covers the face of a liquid against it: a full cube that hides what is behind.
+  // 判断邻块是否遮挡液体面
   const covers = block => !!block && P.blockModel(block).full && P.blockModel(block).opaque;
-  // isFaceOccludedBySelf: a solid boundary of the waterlogged block hides that whole liquid
-  // face. Use the model's boundary quads, including several rectangles that together close a
-  // stair's side. A partly covered face stays; the world renderer orders it behind the block.
-  // Models are cached, so a section rebuild need not repeat the coverage calculation.
+  // 缓存含水方块遮挡结果
   const boundaries = new WeakMap();
   function closedFaces(model) {
     if (boundaries.has(model)) return boundaries.get(model);
@@ -86,15 +70,13 @@
   P.closedBlockFaces = closedFaces;
   const normalize = v => { const l = Math.hypot(v[0], v[1], v[2]); return l < 1e-4 ? [0, 0, 0] : [v[0] / l, v[1] / l, v[2] / l]; };
 
-  // getHeight of the cell (dx, dy, dz) from the liquid: 1 under the same liquid, else its own
-  // height; 0 with none of it there, -1 for a solid block.
+  // 计算邻格液面高度
   function heightAt(at, kind, dx, dy, dz) {
     const b = at(dx, dy, dz);
     if (kindOf(b) === kind) return kindOf(at(dx, dy + 1, dz)) === kind ? 1 : ownHeight(fluidOf(b));
     return solid(b) ? -1 : 0;
   }
-  // calculateAverageHeight: the corner of the cell (height `own`) between its neighbours of
-  // heights a and b, with the diagonal cell when either holds the liquid.
+  // 计算液面角点高度
   function cornerHeight(at, kind, own, a, b, diagonal) {
     if (a >= 1 || b >= 1) return 1;
     const sum = [0, 0];
@@ -110,10 +92,9 @@
 
   const SIDES = [[0, -1], [0, 1], [-1, 0], [1, 0]];
   const ICE = /^(minecraft:)?(ice|frosted_ice)$/;
-  // FlowingFluid.isSolidFace for a side: a sturdy block that is not ice.
+  // 判断非冰类坚固边界
   const solidFace = block => solid(block) && !ICE.test(P.blockId(block));
-  // FlowingFluid.getFlow: towards lower liquid beside it, or down past an edge where the liquid
-  // goes on below; a falling liquid against a wall flows down.
+  // 计算液体流向
   function flowOf(at, kind, block) {
     const own = ownHeight(block);
     let x = 0, z = 0;
@@ -134,8 +115,7 @@
     }
     return normalize(v);
   }
-  // shouldRenderBackwardUpFace: the top shows from below too when a cell round the one above is
-  // neither the liquid nor a solid cube.
+  // 判断顶面背面是否可见
   function backwardUp(at, kind) {
     for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
       const b = at(dx, 1, dz);
@@ -145,20 +125,17 @@
   }
 
   const face = (out, pts, uvs, look, twoSided) => P.blockPolygon(out, M.id(), pts, uvs, look, twoSided);
-  // HalfTransparentBlock (glass, ice, slime, honey) and LeavesBlock, which water shows its overlay
-  // against.
+  // 匹配水面覆盖纹理
   const SEE_THROUGH = /^minecraft:(.*glass|ice|frosted_ice|blue_ice|slime|honey_block|.*leaves.*)$/;
   const showsOverlay = block => !!block && SEE_THROUGH.test(P.blockId(block));
-  // Java's noOcclusion / noCollission blocks do not hide their own water. Scaffold can give
-  // their cutout textures a closed box (rails and trapdoors), which is not a solid boundary.
+  // 排除镂空模型边界
   const OPEN = /^minecraft:(.*glass.*|.*leaves.*|.*rail|.*door|.*sign|.*torch|ladder|.*vine|.*lichen|.*coral.*|.*seagrass|kelp.*|.*lantern|.*candle.*|.*campfire|sea_pickle|frog_spawn|waterlily|barrier|.*ice|slime|honey_block)$/;
 
-  // The quads of the liquid `block` (a liquid itself, or the water of a waterlogged block),
-  // `at(dx, dy, dz)` giving the blocks round its cell (null for none).
+  // 生成液体面片
   P.liquidQuads = function (block, at) {
     const model = P.blockModel(block), kind = kindOf(block), out = [];
     const host = at(0, 0, 0), self = host && P.liquidOf(host) && !OPEN.test(P.blockId(host)) ? closedFaces(P.blockModel(host)) : null;
-    // Lava is opaque; water is see-through (its texture's alpha).
+    // 设置液体透明度
     const look = tex => ({ tex, dim: true, solid: model.lava, water: !model.lava });
     const other = (dx, dy, dz) => kindOf(at(dx, dy, dz)) !== kind;
     const up = other(0, 1, 0), down = !(self && self.has("down")) && other(0, -1, 0) && !covers(at(0, -1, 0));
@@ -176,24 +153,21 @@
       ne -= 0.001; nw -= 0.001; se -= 0.001; sw -= 0.001;
       const flow = flowOf(at, kind, block);
       let tex = model.still, uv = [[0, 0], [0, 1], [1, 1], [1, 0]];
-      // Flowing: the middle of the flowing texture, turned to the flow.
+      // 按流向旋转纹理
       if (flow[0] !== 0 || flow[2] !== 0) {
         const angle = Math.atan2(flow[2], flow[0]) - Math.PI / 2, s = Math.sin(angle) * 0.25, c = Math.cos(angle) * 0.25;
         tex = model.flow;
         uv = [[0.5 - c - s, 0.5 - c + s], [0.5 - c + s, 0.5 + c + s], [0.5 + c + s, 0.5 + c - s], [0.5 + c - s, 0.5 - c - s]];
       }
       const pts = [[0, nw, 0], [0, sw, 1], [1, se, 1], [1, ne, 0]], both = model.lava && backwardUp(at, kind);
-      // A top whose corners are not in one plane is the two triangles the game's quad is drawn as.
+      // 拆分非共面液体顶面
       if (Math.abs(nw + se - sw - ne) < 1e-6) face(out, pts, uv, look(tex), both);
       else {
         face(out, [pts[0], pts[1], pts[2]], [uv[0], uv[1], uv[2]], look(tex), both);
         face(out, [pts[0], pts[2], pts[3]], [uv[0], uv[2], uv[3]], look(tex), both);
       }
     }
-    // The sides: the top corners seen from outside, left then right, where they stand, and the
-    // neighbour's offset. Each shows the top left quarter of the flowing texture, cut at the
-    // corners' heights. Water is viewed from outside; opaque lava can show the reverse side.
-    // Against glass or leaves, water uses its static overlay instead of the flowing texture.
+    // 生成液体侧面
     [[nw, ne, [0, 0.001], [1, 0.001], [0, 0, -1], "north"], [se, sw, [1, 0.999], [0, 0.999], [0, 0, 1], "south"],
       [sw, nw, [0.001, 1], [0.001, 0], [-1, 0, 0], "west"], [ne, se, [0.999, 0], [0.999, 1], [1, 0, 0], "east"]].forEach(([h1, h2, a, b, d, side]) => {
       const beside = at(d[0], d[1], d[2]);

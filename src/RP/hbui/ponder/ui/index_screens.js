@@ -1,5 +1,4 @@
-// PonderIndexScreen (every item with scenes) and PonderTagIndexScreen (every listed tag, by mod),
-// with catnip's PaginationState. Opened by /ponder index and /ponder (tags).
+// 显示物品和分类索引
 (function () {
   const P = window.Ponder;
   P.LOGO = "/hbui/ponder/assets/logo.png";
@@ -16,13 +15,13 @@
     previous() { if (this.hasPrevious()) this.pageIndex--; }
   }
 
-  // ResourceLocation.compareTo: path first, then namespace.
+  // 比较物品标识
   const byLocation = (a, b) => {
     const [an, ap] = a.split(":"), [bn, bp] = b.split(":");
     return ap < bp ? -1 : ap > bp ? 1 : an < bn ? -1 : an > bn ? 1 : 0;
   };
 
-  // Previous and next page buttons; `changed` lays the page out again.
+  // 创建翻页按钮
   function pageButtons(screen, state, prevX, nextX, y, changed) {
     const update = () => {
       changed();
@@ -34,7 +33,7 @@
     screen.widgets.push(screen.prevPage, screen.nextPage);
   }
 
-  // PonderIndexScreen: every item that has scenes, paged.
+  // 分页显示场景物品
   class PonderIndexScreen extends P.Screen {
     init() {
       super.init();
@@ -42,7 +41,7 @@
       const W = this.width, H = this.height, cx = P.int(W / 2), cy = P.int(H / 2);
       const targetW = P.clamp(W - 180, 250, 400), targetH = P.clamp(H - 140, 150, 300);
       this.maxScreenArea = { x: cx - P.int(targetW / 2), y: cy - P.int(targetH / 2), w: targetW, h: targetH };
-      // 28 per item plus 8 between.
+      // 计算物品页容量
       this.maxItemRows = P.int((this.maxScreenArea.h + 8) / 36);
       this.maxItemsPerRow = P.int((this.maxScreenArea.w + 8) / 36);
       this.pagination = new PaginationState(this.items.length > this.maxItemRows * this.maxItemsPerRow, this.maxItemRows * this.maxItemsPerRow, this.items.length);
@@ -77,12 +76,12 @@
       const d = this.d, cx = P.int(this.width / 2), cy = P.int(this.height / 2);
       d.begin();
       this.renderBackTrack(d, mx, my, pt);
-      // Java draws this caption and the page count as literal English, not through lang.
+      // 绘制标题和页码
       const a = this.usedArea;
       P.streak(d, 0, cx + a.x - 10, cy + a.y - 20, 20, 220);
       d.text("Items to inspect", cx + a.x - 5, cy + a.y - 25, P.C.TEXT, false);
       if (this.pagination.uses) {
-        // Drawn at 1.5x about (cx, py): streaks at (0, 4) 14 x 85, text at (-width / 2, 0).
+        // 绘制页码装饰
         const page = "Page " + (this.pagination.pageIndex + 1) + "/" + this.pagination.maxPages();
         const py = this.maxScreenArea.y + this.maxScreenArea.h + 14;
         P.streak(d, 0, cx, py + 6, 21, 127.5);
@@ -99,7 +98,7 @@
   }
   P.PonderIndexScreen = PonderIndexScreen;
 
-  // PonderTagIndexScreen: listed tags grouped by the mod that registered them.
+  // 按模组显示分类
   class PonderTagIndexScreen extends P.Screen {
     init() {
       super.init();
@@ -137,13 +136,13 @@
       const d = this.d, W = this.width, cx = W / 2;
       d.begin();
       this.renderBackTrack(d, mx, my, pt);
-      // Title: the logo in a 30x30 box, then the welcome text at double size.
+      // 绘制欢迎文字
       P.boxElement(d, cx - 120, 30, 30, 30, P.C.BACKGROUND_FLAT, P.C.IDLE);
       d.sprite(P.LOGO, 0, 0, 32, 32, 32, 32, cx - 121, 29, 32, 32);
-      // 34 = 30 bounds + 2 padding + 2 box width; -3 = 2 padding + 1 pixel of the box.
+      // 定位标题装饰条
       P.streak(d, 0, cx - 86, 27 + 18, 36, 280);
       d.text(P.translate("ponder.ui.welcome"), cx - 86 + 6, 27 + 10, P.C.TEXT, false, 2);
-      // Description, wrapped to at most half the screen width, centred 80 px from the top.
+      // 居中换行说明文字
       const desc = P.translate("ponder.ui.index_description");
       let maxW = P.int(W * 0.5);
       const descW = P.textWidth(desc);

@@ -1,4 +1,4 @@
-// PonderButton (BoxWidget + ElementWidget fade) and PonderProgressBar.
+// 定义按钮和进度条
 (function () {
   const P = window.Ponder;
 
@@ -26,7 +26,7 @@
     withCallback(fn) { this.callback = fn; return this; }
     enableFade(modY) { this.fade.startWithValue(0); this.fadeModY = modY; return this; }
     withBorderColors(couple) { this.colors = { idle: couple, hover: couple, click: couple }; this.gradientColor = this.gradientTarget = couple; this.animateColors = false; return this; }
-    // AbstractSimiWidget.setActive: an inactive button takes no clicks and shows COLOR_DISABLED.
+    // 禁用按钮交互
     setActive(active) { this.active = active; return this; }
     updateGradientFromState() { this.gradientTarget = this.colorForState(); return this; }
     animateGradientFromState() { this.startGradientAnimation(this.colorForState(), 0.6); return this; }
@@ -78,11 +78,11 @@
       if (this.icon) P.drawIcon(d, this.icon, x + 2, y + 2, fadeValue);
       if (this.item) d.item(this.item, x + 2 - 4, y + 2 - 4, 1.5, fadeValue);
       if (this.tag) P.renderTag(d, this.tag, x + 2, y + 2, fadeValue);
-      if (this.shortcut) d.centeredText(P.keyName(this.shortcut), x + this.width / 2 + 8, y + this.height - 6, P.scaleAlpha(P.C.TEXT_DARKER, fadeValue), true);
+      if (this.shortcut) d.centeredText(P.keyName(this.shortcut).toLowerCase(), x + this.width / 2 + 8, y + this.height - 6, P.scaleAlpha(P.C.TEXT_DARKER, fadeValue), true);
     }
   }
   P.PonderButton = PonderButton;
-  // PonderTag.render at (x, y), scaled by `s`: a 64x64 texture at 1/4, or an item at 1.25 from (-2, -2).
+  // 绘制分类图标
   P.renderTag = (d, tag, x, y, alpha, s) => {
     const k = s || 1;
     if (tag.texture) d.sprite(tag.texture, 0, 0, 64, 64, 64, 64, x, y, 16 * k, 16 * k, alpha);
@@ -132,7 +132,7 @@
         if (selected) {
           d.gradient(ox + pos, oy + 9, ox + pos + 2, oy + 9 + h, c[1], c[0]);
           const ahead = scene.currentTime < time, text = ahead ? ">" : "<";
-          d.text(text, ox + pos + (ahead ? -2 - P.textWidth(text) : 4), oy + 10, c[1], false);
+          d.text(text, ox + pos + (ahead ? -2 - P.textWidth(text) - 1 : 4), oy + 10, c[1], false, 1, { bold: true });
         }
         d.gradient(ox + pos, oy, ox + pos + 2, oy + 1 + h, c[0], c[1]);
       };

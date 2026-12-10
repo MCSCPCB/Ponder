@@ -1,7 +1,4 @@
-// StructureTemplate: the schematic a scene is built on, loaded like PonderScene's
-// loadSchematic from hbui/ponder_addons/<modId>/structures/<path>.mcstructure or <path>.nbt.
-// Both Bedrock .mcstructure (little-endian NBT) and Java .nbt (gzipped big-endian NBT) are
-// supported directly at runtime; Java block states are mapped via java_blocks.json on demand.
+// 加载结构并映射方块
 (function () {
   const P = window.Ponder;
   const BASE = "/hbui/";
@@ -94,9 +91,7 @@
     return Object.keys(out).length ? out : null;
   }
 
-  // Bedrock .mcstructure tag -> { size, blocks }.
-  // block_indices[0] is the block layer, indexed z fastest, then y, then x; -1 is nothing.
-  // block_indices[1] is the water a waterlogged block holds, and block_position_data holds NBT.
+  // 解析基岩版结构
   function fromBedrockTag(tag) {
     const [sx, sy, sz] = tag.size, s = tag.structure, indices = s.block_indices[0], liquids = s.block_indices[1] || [];
     const palette = s.palette.default.block_palette.map(b => P.block(b.name, b.states)), data = s.palette.default.block_position_data || {};
@@ -110,7 +105,7 @@
     return { size: { x: sx, y: sy, z: sz }, blocks };
   }
 
-  // Java .nbt StructureTemplate tag -> { size, blocks }.
+  // 解析 Java 版结构
   function fromJavaTag(tag, mapping) {
     const size = tag.size;
     if (!Array.isArray(size) || size.length !== 3) throw new Error("Invalid Java structure size");
@@ -142,7 +137,7 @@
         try {
           if (xhr.status !== 200 && xhr.status !== 0) throw new Error("HTTP " + xhr.status + " loading " + path);
           let buffer = xhr.response;
-          // Some Gameface bindings expose binary responses through this method.
+          // 兼容原生二进制响应
           if ((!buffer || Object.prototype.toString.call(buffer) !== "[object ArrayBuffer]") && typeof xhr.responseArrayBuffer === "function") {
             buffer = xhr.responseArrayBuffer();
           }
@@ -164,37 +159,44 @@
   function load(path) {
     if (path.endsWith(".nbt")) return fetchBuffer(path).then(decodeJava);
     if (path.endsWith(".mcstructure")) return fetchBuffer(path).then(buf => fromBedrockTag(P.NBT.read(buf, true)));
-    // Bare path (no extension): try Bedrock .mcstructure first, fall back to Java .nbt.
+    // 回退读取 NBT 结构
     return fetchBuffer(path + ".mcstructure")
       .then(buf => fromBedrockTag(P.NBT.read(buf, true)))
       .catch(() => fetchBuffer(path + ".nbt").then(decodeJava));
   }
 
-  // Reads every scene's structure before Ponder opens; compiling a scene stays synchronous.
-  P.loadStructures = function (paths) {
-    return Promise.all(paths.map(path => load(path).then(t => {
+  // 缓存结构并合并加载请求
+  const pendingLoads = new Map();
+  function loadCached(path) {
+    if (templates.has(path)) return Promise.resolve();
+    if (pendingLoads.has(path)) return pendingLoads.get(path);
+    const pending = load(path).then(t => {
       templates.set(path, t);
-      P.log("structure", path, `${t.size.x}x${t.size.y}x${t.size.z}`, t.blocks.length + " blocks");
-      return null;
-    }, e => {
-      templates.delete(path);
-      P.error("structure failed", path, e);
+      P.log("已加载结构", path, `${t.size.x}x${t.size.y}x${t.size.z}`, t.blocks.length + " 个方块");
+    });
+    pendingLoads.set(path, pending);
+    pending.then(() => pendingLoads.delete(path), () => pendingLoads.delete(path));
+    return pending;
+  }
+
+  // 等待结构加载并支持重试
+  P.loadStructures = function (paths) {
+    return Promise.all(Array.from(new Set(paths)).map(path => loadCached(path).catch(e => {
+      P.error("结构加载失败", path, e);
       return e;
     }))).then(results => {
-      // Finish every request before opening a screen. A failed unrelated schematic
-      // must not race a still-loading valid one.
       const failure = results.find(Boolean);
       if (failure) throw failure;
     });
   };
 
-  // A missing schematic is an error, not a successful scene with zero blocks.
+  // 检查结构是否已加载
   P.structureTemplate = path => {
     if (!templates.has(path)) throw new Error("Structure not loaded: " + path);
     return templates.get(path);
   };
 
-  // StructureTemplate.placeInWorld
+  // 放置结构方块
   P.placeStructure = function (world, template) {
     template.blocks.forEach(b => world.setBlock(b.pos[0], b.pos[1], b.pos[2], b.block));
   };

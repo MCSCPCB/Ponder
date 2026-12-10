@@ -1,4 +1,4 @@
-// CClient's settings, reached from the Ponder screens because Bedrock has no mod list.
+// 显示并保存设置
 (function () {
   const P = window.Ponder;
   class PonderSettingsScreen extends P.Screen {

@@ -1,10 +1,8 @@
-// Entities in the ponder world. Ponder spawns only what a scene asks for, and the entity
-// it spawns itself is the dropped item (net.minecraft.world.entity.item.ItemEntity, 1.21.1).
+// 管理场景实体
 (function () {
   const P = window.Ponder;
 
-  // Entity, reduced to what an item entity uses. Collision is Entity.collideBoundingBox,
-  // shared with the particles (P.collide).
+  // 处理实体运动和碰撞
   class PonderEntity {
     constructor(world, x, y, z) {
       this.world = world;
@@ -31,14 +29,14 @@
       this.onGround = y0 !== y && y0 < 0;
       if (x0 !== x) this.xd = 0;
       if (z0 !== z) this.zd = 0;
-      if (y0 !== y) this.yd = 0; // Block.updateEntityAfterFallOn
+      if (y0 !== y) this.yd = 0; // 处理落地反弹
     }
     box() {
       return [[this.x - this.halfWidth, this.y, this.z - this.halfWidth], [this.x + this.halfWidth, this.y + this.height, this.z + this.halfWidth]];
     }
   }
 
-  // ItemEntity. The ponder world is never a client world, so the client-only branches are skipped.
+  // 更新掉落物状态
   class ItemEntity extends PonderEntity {
     constructor(world, x, y, z, item) {
       super(world, x, y, z);
@@ -51,11 +49,11 @@
     tick() {
       super.tick();
       this.xo = this.x; this.yo = this.y; this.zo = this.z;
-      this.yd -= 0.04; // getDefaultGravity
+      this.yd -= 0.04; // 返回掉落物重力
       if (!this.onGround || this.xd * this.xd + this.zd * this.zd > 1.0e-5 || (this.tickCount + this.id) % 4 === 0) {
         this.move(this.xd, this.yd, this.zd);
         let drag = 0.98;
-        if (this.onGround) drag *= 0.6; // getFriction of a full cube
+        if (this.onGround) drag *= 0.6; // 查询方块摩擦系数
         this.xd *= drag; this.yd *= 0.98; this.zd *= drag;
         if (this.onGround && this.yd < 0) this.yd *= -0.5;
       }
@@ -64,14 +62,14 @@
     }
   }
 
-  // ItemEntityRenderer.render: bob, then spin about Y. The item itself is drawn by the caller.
+  // 浮动并旋转掉落物
   P.itemEntityPose = function (entity, pt) {
     const bob = Math.sin((entity.age + pt) / 10 + entity.bobOffs) * 0.1 + 0.1;
-    const spin = ((entity.age + pt) / 20 + entity.bobOffs) * 180 / Math.PI; // getSpin, in degrees
+    const spin = ((entity.age + pt) / 20 + entity.bobOffs) * 180 / Math.PI; // 转换掉落物自转角
     return { bob, spin };
   };
 
-  // ItemStack: an item id, count, and optional component map.
+  // 保存物品堆叠数据
   P.itemStack = (id, count, components) => components
     ? { id, count: count == null ? 1 : count, components }
     : { id, count: count == null ? 1 : count };
@@ -125,17 +123,16 @@
     if (override != null) return !!override;
     return !!(stack.enchanted || P.itemEnchantments(components["minecraft:enchantments"]).length || /:(enchanted_book|enchanted_golden_apple)$/.test(stack.id));
   };
-  // getSeedForItemStack seeds the copies' offsets with Item.getId, a Java registry number
-  // Bedrock has no counterpart for; a hash of the id keeps them fixed per item the same way.
+  // 生成稳定堆叠种子
   P.itemSeed = id => { let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return h; };
   P.seededRandom = seed => {
     let s = seed >>> 0;
     return { nextFloat() { s = (s + 0x6d2b79f5) >>> 0; let t = Math.imul(s ^ (s >>> 15), 1 | s); t ^= t + Math.imul(t ^ (t >>> 7), 61 | t); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; } };
   };
-  // getRenderedAmount: how many copies a stack draws.
+  // 计算堆叠绘制数量
   P.renderedItemAmount = count => (count <= 1 ? 1 : count <= 16 ? 2 : count <= 32 ? 3 : count <= 48 ? 4 : 5);
 
-  // EntityElement: tracks an entity and is valid while it is alive.
+  // 跟踪存活实体
   class EntityElement extends P.PonderElement {
     constructor(entity) { super(); this.entity = entity; }
     ifPresent(fn) { if (this.entity) fn(this.entity); }

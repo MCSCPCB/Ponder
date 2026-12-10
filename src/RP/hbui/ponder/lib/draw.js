@@ -1,11 +1,7 @@
-// Immediate-mode drawing onto pooled DOM nodes, so the screens can keep Java's render code
-// shape: each frame re-issues its draw calls in order, a node is reused per call position and
-// only touched when its style changed. Coordinates are GUI pixels; overlapping draws keep
-// their order. Texture faces share a filter layer when compositing them together is equivalent.
+// 复用绘制节点和样式
 (function () {
   const P = window.Ponder;
-  // GPU repeat addressing, expressed as clipped copies of the image for Ore UI. Splitting in
-  // UV space preserves the face and its winding while either coordinate crosses a tile edge.
+  // 分割跨界纹理
   P.repeatTexture = function (d, src, o, u, v, a, b, c, clip, filter, size, blend, glint) {
     const du = [b[0] - a[0], b[1] - a[1]], dv = [c[0] - a[0], c[1] - a[1]], det = du[0] * dv[1] - du[1] * dv[0];
     const area = (u[0] - o[0]) * (v[1] - o[1]) - (u[1] - o[1]) * (v[0] - o[0]);
@@ -19,8 +15,7 @@
       }
       return out;
     };
-    // Clip before tiling: beacon beams extend far outside the screen. Offscreen copies
-    // would otherwise still allocate DOM nodes and native filter surfaces.
+    // 裁去屏幕外区域
     const jx = [0, 1].map(i => ((u[i] - o[i]) * dv[1] - (v[i] - o[i]) * du[1]) / det);
     const jy = [0, 1].map(i => ((v[i] - o[i]) * du[0] - (u[i] - o[i]) * dv[0]) / det), pad = 1 / P.view.cssPerGui;
     for (let axis = 0; axis < 2; axis++) {
@@ -28,8 +23,7 @@
       clip = cut(cut(clip, p => at(p) + pad), p => (axis ? P.view.height : P.view.width) + pad - at(p));
     }
     if (clip.length < 3) return;
-    // CSS repeat addressing uses the same transformed, clipped face as blocks.
-    // A long beam is one face, instead of dozens of image nodes per texture tile.
+    // 重复填充面片纹理
     if (!glint && d.repeatingQuadMap) {
       d.repeatingQuadMap(src, o, u, v, a, b, c, clip, filter, size, blend);
       return;
@@ -45,14 +39,12 @@
         glint && Object.assign({}, glint, { offset: [x, y] }));
     }
   };
-  // Java's 8 px font. Minecraft Seven v4 has the Java advances at 8 px (A = 6, i = 2, space = 4).
+  // 定义默认字宽
   P.FONT = '"Minecraft Seven v4", "Noto Sans", "Noto Sans SC", "Noto Sans TC", "Noto Sans JP", "Noto Sans KR"';
   const FONT_SIZE = 8, LINE_HEIGHT = 9;
   P.LINE_HEIGHT = LINE_HEIGHT;
 
-  // Font.width: each character's advance, from its own span at 10x so sub-pixel advances add up
-  // exactly. Gameface lays out once per frame and getBoundingClientRect returns that layout, so
-  // a span's text never changes and it is read once laid out; until then Java's advances stand in.
+  // 缓存测量字宽
   const widths = new Map(), spans = new Map();
   let probe = null;
   function measure(ch) {
@@ -78,7 +70,7 @@
     let w = widths.get(ch);
     if (w !== undefined) return w;
     w = measure(ch);
-    // Not laid out yet, or still in the fallback font before Minecraft Seven has loaded.
+    // 使用备用字宽
     if (w > 0 && P.fontReady()) { widths.set(ch, w); return w; }
     return ch === " " ? 4 : ch >= "⺀" ? 9 : 6;
   };
@@ -87,8 +79,7 @@
     for (const ch of text) w += P.charWidth(ch);
     return w;
   };
-  // StringSplitter.splitLines: breaks at the last space that fits, or anywhere for text
-  // without spaces (CJK), and at "\n".
+  // 按可用宽度分行
   P.splitLines = function (text, maxWidth) {
     const out = [];
     for (const paragraph of String(text).split("\n")) {
@@ -148,8 +139,7 @@
   const textStyle = (style, size) => !style ? "" : (style.bold ? `;letter-spacing:${size}px;text-shadow:${size}px 0 currentColor` : "") +
     (style.italic ? ";font-style:italic" : "") + (style.underlined || style.strikethrough ? ";text-decoration:" + [style.underlined && "underline", style.strikethrough && "line-through"].filter(Boolean).join(" ") : "");
   const displayText = (text, style) => style && style.obfuscated ? Array.from(text).map((ch, i) => P.charWidth(ch) === 6 && ch !== " " ? "ABCDEFGH"[(i + P.ticks) % 8] : ch).join("") : text;
-  // Request scene textures before their first visible frame. Keep one hidden image per URL
-  // attached to the document so Gameface can load it while the scene is playing its intro.
+  // 预加载场景纹理
   const preloadImages = new Map();
   P.preloadTexture = function (url) {
     if (!url || preloadImages.has(url)) return;
@@ -159,9 +149,7 @@
     img.src = url;
     document.body.appendChild(img);
   };
-  // FontHelper.cutTextComponent: words (with their trailing spaces; CJK one character each, as
-  // BreakIterator splits them) fill lines up to maxWidth. "_" switches between the palette's two
-  // colours and is not drawn; it is dropped here, so callers pass single-colour palettes only.
+  // 清理调色标记并分行
   const WORDS = /[　-鿿＀-￯]\s*|[^\s　-鿿＀-￯]*\s+|[^\s　-鿿＀-￯]+/g;
   P.cutText = function (text, maxWidth) {
     const lines = [];
@@ -179,8 +167,7 @@
     return lines.map(l => l.replace(/_/g, ""));
   };
 
-  // A colour multiplier with unchanged alpha commutes with source-over compositing. Other
-  // filters (including entity alpha tests) can only be shared by faces that do not overlap.
+  // 复用兼容颜色滤镜
   class DrawList {
     constructor(container) {
       this.root = container;
@@ -199,13 +186,12 @@
       this.faceFilterPixels = 0;
       this.pools.forEach(pool => { pool.used = 0; });
     }
-    waterMask() { /* Kept for caller compatibility; painter order avoids per-frame BSP splitting. */ }
-    reserve() { /* Pools grow on demand and retain their image bindings across frames. */ }
+    waterMask() { /* 按画家顺序排序面片 */ }
+    reserve() { /* 按需扩展节点池 */ }
     end() {
       this.nodes.forEach(n => { if (n.frame !== this.frame) this.style(n, "display:none"); });
     }
-    // Pools are per kind and image URL. Sorting faces or inserting entities changes only
-    // transforms and z-index draw order, never a live image's src or native texture ownership.
+    // 复用同类图片节点
     take(kind, src, mapped) {
       const key = kind === "image" ? (mapped ? "mapped:" : "image:") + src : kind;
       let pool = this.pools.get(key);
@@ -237,11 +223,11 @@
       if (n.css !== css) { n.el.style.cssText = css; n.css = css; }
       return n;
     }
-    // A box at (x, y), w x h GUI pixels, with extra CSS.
+    // 绘制矩形
     box(x, y, w, h, extra, kind, src) {
       return this.style(this.take(kind || "box", src), `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${P.px(x)},${P.px(y)});width:${P.px(w)};height:${P.px(h)};${extra || ""}`);
     }
-    // A polygon (GUI points relative to x, y) filled with a horizontal gradient.
+    // 填充渐变多边形
     polygon(x, y, w, h, points, stops) {
       const clip = points.map(p => `${P.px(p[0])} ${P.px(p[1])}`).join(",");
       const grad = stops.map(s => `${P.css(s[1])} ${(s[0] * 100).toFixed(2)}%`).join(",");
@@ -251,13 +237,13 @@
       if (c[3] <= 0) return;
       this.box(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0), `background-color:${P.css(c)}`);
     }
-    // GuiGraphics.fillGradient: top colour to bottom colour.
+    // 绘制纵向渐变矩形
     gradient(x0, y0, x1, y1, top, bottom) {
       if (top[3] <= 0 && bottom[3] <= 0) return;
       this.box(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0),
         `background-image:linear-gradient(180deg,${P.css(top)},${P.css(bottom)})`);
     }
-    // drawString: one line, top-left at (x, y); shadow adds Java's dark copy 1 px down-right.
+    // 绘制文本和阴影
     text(str, x, y, c, shadow, scale, style) {
       if (c[3] <= 0 || str === "") return;
       const s = scale || 1;
@@ -267,7 +253,7 @@
       if (n.text !== str) { n.el.textContent = str; n.text = str; }
     }
     centeredText(str, x, y, c, shadow) { this.text(str, x - P.textWidth(str) / 2, y, c, shadow); }
-    // Sign text lies on a world plane, rendered as native Ore UI text.
+    // 投影告示牌文字
     projectedText(str, o, u, v, color, clip, style) {
       if (!str) return;
       clip = clip || [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -279,26 +265,26 @@
       const shown = displayText(str, style);
       if (n.text !== shown) { n.el.textContent = shown; n.text = shown; }
     }
-    // Text rotated about the horizontal line y = pivotY, seen edge-on: scaled by sy vertically.
+    // 缩放滚动标题
     flippedText(str, x, y, c, sy, pivotY) {
       if (c[3] <= 0 || str === "" || Math.abs(sy) < 1e-3) return;
       const n = this.style(this.take("text"), `position:absolute;left:0;top:0;transform-origin:0 0;transform:matrix(1,0,0,${sy.toFixed(4)},${P.num(x)},${P.num(pivotY + (y - pivotY) * sy)});white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE)};line-height:${P.px(FONT_SIZE)};color:${P.css(c)}`);
       if (n.text !== str) { n.el.textContent = str; n.text = str; }
     }
-    // Text shown only inside x..x+clipW (RenderSystem.enableScissor), drawn at (x+dx, y+dy).
+    // 裁剪偏移文字
     clippedText(str, x, y, clipW, h, dx, dy, c) {
       if (clipW <= 0 || c[3] <= 0) return;
       const n = this.box(x, y, clipW, h, `overflow:hidden;white-space:pre;font-family:${P.FONT};font-size:${P.px(FONT_SIZE)};line-height:${P.px(FONT_SIZE)};color:${P.css(c)};padding-left:${P.px(dx)};padding-top:${P.px(dy)};box-sizing:border-box`, "text");
       if (n.text !== str) { n.el.textContent = str; n.text = str; }
     }
-    // A u,v region of a texture (texW x texH) drawn into x, y, w, h.
+    // 绘制纹理区域
     sprite(src, u, v, uw, vh, texW, texH, x, y, w, h, alpha, filter) {
       const sx = w / uw, sy = h / vh;
       const n = this.box(x, y, w, h, `overflow:hidden;opacity:${(alpha === undefined ? 1 : alpha).toFixed(3)}`, "image", src);
       const css = `position:absolute;left:0;top:0;transform-origin:0 0;transform:translate(${P.px(-u * sx)},${P.px(-v * sy)});width:${P.px(texW * sx)};height:${P.px(texH * sy)};image-rendering:pixelated${filter ? ";filter:" + filter : ""}`;
       if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
     }
-    // A texture whose corners (0,0), (1,0) and (0,1) land on the GUI points o, u, v.
+    // 仿射变换纹理
     texturedQuad(src, o, u, v, filter, size) {
       const s = size || 16, k = P.view.cssPerGui / s, f = n => n.toFixed(5);
       const n = this.style(this.take("image", src), `position:absolute;left:0;top:0;width:${s}px;height:${s}px;transform-origin:0 0;` +
@@ -306,20 +292,14 @@
       const css = `position:absolute;left:0;top:0;width:${s}px;height:${s}px;image-rendering:pixelated${filter ? ";filter:" + filter : ""}`;
       if (n.imgCss !== css) { n.img.style.cssText = css; n.imgCss = css; }
     }
-    // texturedQuad for any part of the texture: the GUI points o, u and v show the texture at
-    // fractions a, b and c ([x, y]), and only the polygon clip ([x, y] fractions) is drawn.
-    // Crop before filtering: the outer filter stays in screen space bounded to this face;
-    // its child owns the UV transform. Rectangle UVs use overflow clipping; other polygons use
-    // Gameface's stencil path (shape-rendering:optimizeSpeed).
+    // 裁剪图片并应用滤镜
     repeatingQuadMap(src, o, u, v, a, b, c, clip, filter, size, blend) {
       this.texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, null, blend, null, null, null, false, true);
     }
     texturedQuadMap(src, o, u, v, a, b, c, clip, filter, size, tile, blend, shade, glint, water, joinEdges, repeat) {
       const p1 = b[0] - a[0], q1 = b[1] - a[1], p2 = c[0] - a[0], q2 = c[1] - a[1], det = p1 * q2 - p2 * q1;
       if (!Number.isFinite(det) || Math.abs(det) < 1e-12 || !clip || clip.length < 3) return;
-      // The pool keeps the same image bound. When a posed face has not moved,
-      // reuse its CSS too; animations, UVs, materials and GUI scale are in the key.
-      // Store numbers, not caller-owned arrays which may be changed next frame.
+      // 复用面片样式
       const state = shade || glint || repeat ? null : [P.view.cssPerGui, size, filter, blend, joinEdges,
         o[0], o[1], u[0], u[1], v[0], v[1], a[0], a[1], b[0], b[1], c[0], c[1], clip.length];
       if (state) {
@@ -348,9 +328,7 @@
         high[0] = Math.max(high[0], p[0]); high[1] = Math.max(high[1], p[1]);
       }
       if (low[0] === high[0] || low[1] === high[1]) return;
-      // Like opaque block overscan, overlap neighbouring opaque surfaces by a
-      // fraction of a CSS pixel. Enlarge the drawn fragment, keeping its UVs in
-      // the same atlas region; transparent layers must retain their exact edge.
+      // 衔接不透明面边缘
       if (joinEdges && !glint) {
         const w = maxX - minX, h = maxY - minY;
         const gx = Math.min(0.4 / P.view.cssPerGui, w * 0.1), gy = Math.min(0.4 / P.view.cssPerGui, h * 0.1);
@@ -407,7 +385,7 @@
       this.mappedFaces++;
       if (filter) this.faceFilterPixels += width * height * P.view.cssPerGui * P.view.cssPerGui;
     }
-    // A line from GUI point a to b, width GUI pixels thick.
+    // 绘制线段
     line(a, b, width, c) {
       const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
       if (len < 1e-3) return;
@@ -415,14 +393,13 @@
       this.style(this.take("box"), `position:absolute;left:0;top:0;width:1px;height:1px;transform-origin:0 0;` +
         `transform:matrix(${f(ux * len * k)},${f(uy * len * k)},${f(-uy * width * k)},${f(ux * width * k)},${P.num(a[0] + uy * width / 2)},${P.num(a[1] - ux * width / 2)});background-color:${P.css(c)}`);
     }
-    // GuiGameElement.of(item) at scale s (16 * s GUI pixels), as Ore UI draws item icons.
+    // 绘制物品图标
     item(id, x, y, s, alpha) {
       const size = Math.round(16 * s * P.view.cssPerGui);
       this.sprite(P.itemIcon(id, size), 0, 0, 1, 1, 1, 1, x, y, 16 * s, 16 * s, alpha);
     }
   }
-  // Ore UI's item icon URL. The id is the URL's host, so a colon would read as a port: vanilla
-  // ids go without "minecraft:", others have it escaped as the editor bundle does (%3A).
-  P.itemIcon = (id, size) => `geo-item://${id.replace(/^minecraft:/, "").replace(/:/g, "%3A")}?width=${size}&height=${size}`;
+  // 生成物品图标地址
+  P.itemIcon = (id, size) => `geo-item://${(typeof id === "object" && id ? id.id : String(id)).replace(/^minecraft:/, "").replace(/:/g, "%3A")}?width=${size}&height=${size}`;
   P.DrawList = DrawList;
 })();

@@ -1,10 +1,8 @@
-// Named Binary Tag reader: Bedrock structures use little-endian; Java structures use
-// big-endian and are usually gzip-compressed. Pure-JS RFC 1951/1952 inflate keeps .nbt
-// loading zero-dependency inside Ore UI / Gameface.
+// 解析 NBT 结构
 (function () {
   const P = window.Ponder;
 
-  // ---- RFC 1951 / 1952 gunzip ----
+  // 解压 gzip 数据
   const LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
   const LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
   const DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
@@ -163,8 +161,7 @@
   function read(buffer, littleEndian) {
     if (littleEndian === undefined) littleEndian = true;
     if (isGzip(buffer)) buffer = gunzip(buffer);
-    // Gameface does not provide every browser API. Decode NBT strings without TextDecoder;
-    // Java's modified UTF-8 also permits encoded NUL and UTF-16 surrogate code units.
+    // 解码两种 UTF-8 字符串
     const view = new DataView(buffer);
     let at = 0;
     const u8 = () => view.getUint8(at++);
@@ -202,7 +199,7 @@
       return s;
     };
     const array = (n, next) => { if (!Number.isInteger(n) || n < 0 || n > view.byteLength - at) throw new RangeError("Invalid NBT array length at " + at); const a = new Array(n); for (let i = 0; i < n; i++) a[i] = next(); return a; };
-    // Longs come back as numbers; positions and palettes never need more than 53 bits.
+    // 转换长整数值
     const payload = type => {
       switch (type) {
         case 1: return view.getInt8(at++);
@@ -226,7 +223,7 @@
     };
     const type = u8();
     if (type !== 10) throw new Error("NBT root must be a compound, got tag " + type);
-    string(); // root name
+    string(); // 跳过根标签名称
     return payload(type);
   }
 
