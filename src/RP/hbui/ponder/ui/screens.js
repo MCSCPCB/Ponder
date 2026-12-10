@@ -65,7 +65,7 @@
     mouseClicked(mx, my, button) {
       if (button !== undefined && button !== 0) return false;
       for (const w of this.widgets) if (w.isVisible() && w.isMouseOver(mx, my)) {
-        if (!(w instanceof P.PonderProgressBar)) P.playSound("random.click", 0.1);
+        if (!(w instanceof P.PonderProgressBar)) P.playSound("random.click");
         w.click(mx, my); return true;
       }
       return false;
